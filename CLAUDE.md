@@ -92,7 +92,8 @@ manifest.json       PWA manifest (id/start_url/scope "./", standalone, 192/512/m
 sw.js               Service worker: precaches every app file, cache-first; new versions wait for the update prompt
 css/app.css         All styles
 js/money.js         Cents / qty / GST-rate parsing, formatting and GST maths (pure, unit-tested)
-js/receipt.js       Receipt record builder, WhatsApp summary/link, file names (pure, unit-tested)
+js/receipt.js       Receipt and invoice record builders, WhatsApp summary/link, file names (pure, unit-tested)
+js/calc.js          Invoice and payment rules: paid, balance, status, overdue, payment checks, refs, edits, who owes (pure)
 js/quote.js         Quote record builder, computed status, default valid-until (pure, unit-tested)
 js/filter.js        History/Quotes search/date/status filters (statusOf option), count + total, backup reminder (pure, unit-tested)
 js/summary.js       Daily Summary maths: day bounds, totals, by payment method, by GST rate (pure, unit-tested)
@@ -130,7 +131,7 @@ tools/server.js     Dev static server (Node built-ins, port 3000). Not loaded by
 ```
 
 Keep files small and single-purpose. Add new files under `js/` instead of growing `app.js`.
-Script load order in `index.html` matters: money, receipt, filter, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, views, update, then app.
+Script load order in `index.html` matters: money, receipt, filter, calc, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, views, update, then app.
 
 ## Updates
 
@@ -245,9 +246,11 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
 - Import: `backup.parse` validates everything first, then the user confirms "Replace all data".
   `db.replaceAll` clears and writes all stores in **one transaction**, so a bad file or an error part-way
   leaves the old data untouched. Counters become max(file counter, highest imported number).
-- Schema versions: **1** (Phases 1-3; quotes/quote counter may be missing → imported as `[]` and 0) and
-  **2** (Phase 4: `quotes` required; quote fields `validUntil`, `notes`, `cancelledAt`, `convertedAt`, `receiptId`,
-  `receiptNumber`; receipts may carry `quoteId`, `quoteNumber`). Export writes 2.
+- Schema versions ("format" in the app's messages): **1** (Phases 1-3; quotes/quote counter may be missing → imported
+  as `[]` and 0), **2** (Phase 4: `quotes` required; quote fields `validUntil`, `notes`, `cancelledAt`, `convertedAt`,
+  `receiptId`, `receiptNumber`; receipts may carry `quoteId`, `quoteNumber`) and **3** (invoices: `receipts` may hold
+  invoices, each checked with `calc.validateInvoice` plus payment refs `<number>-P<n>`; an invoice in a format 1/2 file
+  is refused). Export writes 3. Format 1/2 records import unchanged and read as paid receipts.
 - **If you change the record shapes, bump `backup.SCHEMA_VERSION`**, keep reading the old version in
   `parse` (add it to `SUPPORTED_VERSIONS`, migrate on import), and add a test.
 - History shows a reminder when there are receipts and no backup in 7 days (`lastBackupAt` setting).
@@ -262,6 +265,29 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
 - The PDF is generated when the receipt screen opens, so `navigator.share` runs directly in the tap handler.
 - Web Share and the service worker need a secure context: `localhost` or HTTPS. A phone hitting
   `http://192.168.x.x` gets neither.
+
+## Invoices (credit sales and down payments)
+
+Built in steps 1-5 on branch `feature/invoices`; the user says "go" before and "next" after each step, and "ship it"
+to merge. Rules live in `js/calc.js` (pure, `tests/calc.test.js`); record shape at the top of `js/receipt.js`.
+- **An invoice is a sale stored with the receipts:** `type: 'receipt'` (so every sales/GST total counts its full total
+  on the invoice date, paid or not; Belize GST Act s.18) plus `kind: 'invoice'`, `dueDate` (default +14 days, never
+  before the invoice date), `notes`, `payments: [{ ref, date, amountCents, method, note, at }]` and `history[]`.
+  Same INV- counter as receipts (`saveNewDocument('receipt', receipt.buildInvoice(...))`). No DB version bump.
+- **Old records have no `kind`:** they are receipts, paid in full (`calc.kindOf`). Never rewritten.
+- **Money in cents:** `balance = total − sum(payments)`, never negative. Each payment is > 0 and ≤ the balance (the down
+  payment ≤ the total), by cash/card/transfer, dated from the invoice date to today (`calc.validatePayment`, inline text).
+- **Status is derived:** void → paid (balance 0) → overdue (balance > 0, today after the due date; due today is not
+  overdue) → partial → unpaid.
+- **Payments are not sales:** refs `INV-0042-P1`, `-P2`… (never reused: an undone P2 makes the next one P3), no INV-
+  number, no GST. The down payment is P1, numbered in the same transaction as the invoice.
+- **db.js:** `recordPayment`, `undoLastPayment` (last one only, logged in `history`), `updateInvoice` (due date, notes,
+  phone any time; customer and lines only while unpaid), `voidReceipt` (logs `paidCents` on invoices). Each is one
+  read-change-write transaction, so a double tap can't pay twice and a refusal writes nothing.
+- A customer name is required; a missing phone is only a warning (`calc.needsPhone`). Void invoices drop out of what
+  is owed (`calc.customerBalances`, grouped like Top customers: phone first, then name; most overdue first).
+- `tests/browser/invoices.e2e.js` starts on the live version (bc3c00a), updates, and checks every stored row is
+  unchanged and reads as paid, then exercises every db operation.
 
 ## Quotes
 
@@ -380,6 +406,8 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   top products, slow movers, top customers + WhatsApp, sales trend and busiest-days charts (Chart.js in lib/), quote
   conversion + follow-ups. Seventh nav tab. Dev-only test page, fixture and seed tool (separate `resibobz-test` database).
   No data fields added.
+- **Invoices (in progress, branch `feature/invoices`, steps 1-5; see Invoices):** Step 1 done (rules, data, backup
+  format 3, tests). Next: create/record payments UI and PDF, invoice list, Payments due, quote → invoice.
 - Later phases are defined as we go. Do only the phase asked for.
 
 ## Hosting

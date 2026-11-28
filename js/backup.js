@@ -2,17 +2,19 @@
  * backup.js: backup file format, validation, summary and counter maths.
  * The pure functions are unit-tested (tests/backup.test.js); collect()/restore() use db.js.
  *
- * Backup file (JSON), schemaVersion 2:
+ * Backup file (JSON), schemaVersion 3 (the app's messages call it "format"):
  * {
- *   app: "ResiboBZ", schemaVersion: 2, exportedAt: ISO string,
+ *   app: "ResiboBZ", schemaVersion: 3, exportedAt: ISO string,
  *   settings: { business, logo, gstRateBp, receiptPrefix, ... },   // no counters, no lastBackupAt
- *   counters: { receipt: 12, quote: 0 },                            // last number issued
+ *   counters: { receipt: 12, quote: 0 },                            // last number issued (invoices share `receipt`)
  *   products: [...], customers: [...], receipts: [...], quotes: [...]   // records with their ids
  * }
  * Versions:
  *   1 (Phases 1-3): quotes and counters.quote may be missing; imported as [] and 0.
  *   2 (Phase 4): quotes is required. Quote records (js/quote.js) carry validUntil, notes and
  *     cancelledAt / convertedAt+receiptId; receipts made from a quote carry quoteId + quoteNumber.
+ *   3 (invoices): `receipts` may hold invoices (kind 'invoice', dueDate, notes, payments, history; js/receipt.js),
+ *     each checked with calc.validateInvoice. Records without `kind` (all of format 1 and 2) are paid receipts.
  * Import replaces ALL data in one IndexedDB transaction (db.replaceAll), so a bad file or a
  * failure part-way leaves the existing data untouched.
  */
@@ -24,8 +26,9 @@
   // also accepted, in case a later version writes it.
   const APP = 'ResiboBZ';
   const APP_NAMES = [APP, 'Toucan Bill'];
-  const SCHEMA_VERSION = 2;
-  const SUPPORTED_VERSIONS = [1, 2];
+  const SCHEMA_VERSION = 3;
+  const SUPPORTED_VERSIONS = [1, 2, 3];
+  const calc = typeof module !== 'undefined' && module.exports ? require('./calc.js') : root.calc;
   const COUNTER_TYPES = ['receipt', 'quote'];
   const LIST_KEYS = ['products', 'customers', 'receipts', 'quotes'];
   /** Settings that belong to this device or to the counters section, never to `settings`. */
@@ -127,6 +130,21 @@
     }
   }
 
+  /** Format 3: invoices among the receipts must pass calc.validateInvoice; earlier formats have none. */
+  function checkInvoices(receipts, version) {
+    for (const r of receipts) {
+      if (r.kind === undefined) continue;   // a receipt, paid in full (every record in format 1 and 2 files)
+      if (version < 3) fail('receipt ' + r.number + ' is an invoice, which needs a format 3 backup.');
+      if (r.kind !== 'receipt' && r.kind !== 'invoice') fail('receipt ' + r.number + ' is damaged.');
+      if (r.kind !== 'invoice') continue;
+      const err = calc.validateInvoice(r);
+      if (err) fail('Invoice ' + r.number + ': ' + err);
+      for (const p of r.payments) {
+        if (!isStr(p.ref) || !p.ref.startsWith(r.number + '-P')) fail('Invoice ' + r.number + ' has a damaged payment reference.');
+      }
+    }
+  }
+
   /**
    * Parse and validate backup file text. Returns the backup object or throws an Error
    * with a message fit to show the user.
@@ -161,6 +179,7 @@
     checkIds(data.customers, 'customer');
     for (const c of data.customers) if (!isStr(c.name)) fail('Customer ' + c.id + ' is damaged.');
     checkDocs(data.receipts, 'receipt');
+    checkInvoices(data.receipts, data.schemaVersion);
     checkDocs(data.quotes || [], 'quote');
     for (const q of data.quotes || []) {
       if (q.validUntil !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(q.validUntil)) fail('quote ' + q.number + ' has a damaged valid-until date.');
@@ -171,10 +190,12 @@
 
   const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 
-  /** "12 receipts, 3 quotes, 8 products, 5 customers, exported 2026-11-20" (quotes only when there are some) */
+  /** "12 receipts, 2 invoices, 3 quotes, 8 products, 5 customers, exported 2026-11-20" (invoices, quotes only when there are some) */
   function summary(data) {
     const quotes = (data.quotes || []).length;
-    return plural(data.receipts.length, 'receipt') + ', ' + (quotes ? plural(quotes, 'quote') + ', ' : '')
+    const invoices = data.receipts.filter((r) => r.kind === 'invoice').length;
+    return plural(data.receipts.length - invoices, 'receipt') + ', ' + (invoices ? plural(invoices, 'invoice') + ', ' : '')
+      + (quotes ? plural(quotes, 'quote') + ', ' : '')
       + plural(data.products.length, 'product') + ', '
       + plural(data.customers.length, 'customer') + ', exported ' + dayString(new Date(data.exportedAt));
   }

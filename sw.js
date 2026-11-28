@@ -2,7 +2,7 @@
  * Service worker: cache-first offline shell.
  * When you add or rename a file the app loads, add it to ASSETS and bump CACHE_VERSION.
  */
-const CACHE_VERSION = 'toucanbill-v36';
+const CACHE_VERSION = 'toucanbill-v37';
 
 // Use './' for the shell, never 'index.html': some static servers redirect
 // /index.html, and a cached redirect breaks offline navigation.
@@ -13,6 +13,7 @@ const ASSETS = [
   'js/money.js',
   'js/receipt.js',
   'js/filter.js',
+  'js/calc.js',
   'js/summary.js',
   'js/stats.js',
   'js/quote.js',

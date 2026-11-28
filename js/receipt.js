@@ -16,6 +16,15 @@
  * Quotes share this shape (minus paymentMethod, plus validUntil/notes/status fields): see js/quote.js.
  * A voided receipt keeps its number (never reused), shows VOID on screen and in the PDF,
  * and is left out of all totals (filter.summarize).
+ *
+ * Invoices (credit sales and down payments; rules in js/calc.js) are stored with the receipts, in the same
+ * INV- number series. They keep type: 'receipt' (a sale: every sales and GST total counts the full total on
+ * the invoice date, paid or not) and add:
+ *   kind: 'invoice',                                    // missing on everything saved before invoices = 'receipt'
+ *   dueDate: 'YYYY-MM-DD', notes: '',                   // local day, never before the invoice date
+ *   payments: [{ ref: 'INV-0042-P1', date: 'YYYY-MM-DD', amountCents, method, note, at }],   // no paymentMethod
+ *   history: [{ at, action: 'payment-removed' | 'edited' | 'voided', ... }]   // changes after the invoice was saved
+ * A payment is not a new sale and takes no INV- number: its reference is the invoice number plus -P1, -P2...
  * Everything needed to reprint is stored on the receipt, so later changes to
  * settings, products or the GST rate never alter a past receipt.
  */
@@ -88,6 +97,26 @@
       business: { ...settings.business },
       footer: settings.receiptFooter || '',
     };
+  }
+
+  /** Local "YYYY-MM-DD" of a Date (receipt.js loads before filter.js). */
+  const localDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+  /**
+   * Build an invoice (a credit sale) without id/number: the receipt snapshot (type 'receipt') with kind 'invoice',
+   * no payment method, a due date, notes, and the down payment (if any) as its first payment, dated today.
+   * input = { customer, lines, dueDate, notes, downPayment: { amountCents, method } | null }
+   * db.js gives the down payment its reference ("INV-0042-P1") once the invoice has its number, and refuses
+   * the invoice unless calc.validateInvoice passes.
+   */
+  function buildInvoice(input, settings, now = new Date()) {
+    const r = buildReceipt({ ...input, paymentMethod: undefined }, settings, now);
+    delete r.paymentMethod;
+    const dp = input.downPayment;
+    const payments = dp
+      ? [{ ref: '', date: localDay(now), amountCents: dp.amountCents, method: dp.method, note: 'Down payment', at: r.createdAt }]
+      : [];
+    return { ...r, kind: 'invoice', dueDate: input.dueDate, notes: String(input.notes || '').trim(), payments, history: [] };
   }
 
   /**
@@ -165,7 +194,7 @@
     return String(r.number).replace(/[^\w.-]+/g, '_') + '.pdf';
   }
 
-  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime, buildReceipt, withTotals, summaryText, whatsappNumber, whatsappUrl, pdfFileName };
+  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime, buildReceipt, buildInvoice, withTotals, summaryText, whatsappNumber, whatsappUrl, pdfFileName };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.receipt = api;

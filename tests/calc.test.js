@@ -1,0 +1,258 @@
+// Run with: node --test tests/
+// Invoice and payment rules (js/calc.js): credit sales and down payments.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const calc = require('../js/calc.js');
+const receipt = require('../js/receipt.js');
+const summary = require('../js/summary.js');
+const stats = require('../js/stats.js');
+
+const settings = {
+  gstRateBp: 1250,
+  business: { name: 'Test Store', address: '1 Test Street', phone: '+501 000-0000', email: '', gstTin: '000000000' },
+  receiptFooter: '',
+};
+const NOW = new Date(2026, 10, 28, 10, 0);   // Sat 28 Nov 2026, 10:00
+const at = (d, h = 10) => new Date(2026, 10, d, h, 0);   // a moment in November 2026
+
+/** A saved invoice, built the way the app builds it and numbered the way db.js numbers it. Zero-rated, so total = price. */
+function invoice({ totalCents = 30000, down = null, due = '2026-12-12', name = 'Test Customer A', phone = '+501 000-0001',
+  date = NOW, number = 'INV-0042', id = 1, lines = null } = {}) {
+  const inv = receipt.buildInvoice({
+    customer: { name, phone },
+    lines: lines || [{ description: 'Test Product F', qtyMilli: 1000, unitCents: totalCents, zeroRated: true }],
+    dueDate: due, notes: '', downPayment: down,
+  }, settings, date);
+  return { ...inv, id, number, payments: inv.payments.map((p, i) => ({ ...p, ref: number + '-P' + (i + 1) })) };
+}
+const pay = (amountCents, extra = {}) => ({ amountCents, method: 'cash', date: '2026-11-28', ...extra });
+const deepFreeze = (o) => { Object.values(o).forEach((v) => { if (v && typeof v === 'object') deepFreeze(v); }); return Object.freeze(o); };
+
+test('records saved before invoices (no kind) are receipts, paid in full, and are never changed', () => {
+  const old = receipt.buildReceipt({ customer: { name: 'Ana', phone: '' }, paymentMethod: 'card',
+    lines: [{ description: 'Soda', qtyMilli: 2000, unitCents: 250, zeroRated: false }] }, settings, at(3));
+  assert.equal(old.kind, undefined);
+  deepFreeze(old);   // any write would throw in strict mode
+  assert.equal(calc.kindOf(old), 'receipt');
+  assert.equal(calc.isInvoice(old), false);
+  assert.equal(calc.amountPaid(old), old.totalCents);
+  assert.equal(calc.balance(old), 0);
+  assert.equal(calc.status(old, NOW), 'paid');
+  assert.equal(calc.daysOverdue(old, NOW), 0);
+  assert.deepEqual(calc.customerBalances([old], NOW), []);
+  assert.equal(calc.status({ ...old, voided: true }, NOW), 'void');
+  assert.equal(calc.kindOf({ ...old, kind: 'receipt' }), 'receipt');
+  assert.match(calc.validatePayment(old, pay(100), NOW), /Receipts are paid in full/);
+});
+
+test('balance = total - payments in cents: three payments of 33.33 on 100.00 leave 0.01', () => {
+  let inv = invoice({ totalCents: 10000 });
+  for (let i = 0; i < 3; i++) inv = calc.addPayment(inv, pay(3333), NOW);
+  assert.equal(calc.amountPaid(inv), 9999);
+  assert.equal(calc.balance(inv), 1);
+  assert.equal(calc.status(inv, NOW), 'partial');
+  assert.equal(calc.validatePayment(inv, pay(2), NOW), "That's more than the balance of $0.01.");
+  inv = calc.addPayment(inv, pay(1), NOW);
+  assert.equal(calc.balance(inv), 0);
+  assert.equal(calc.status(inv, NOW), 'paid');
+  assert.equal(calc.validatePayment(inv, pay(1), NOW), 'This invoice is already paid.');
+});
+
+test('the total includes GST like a receipt; the balance works from that total', () => {
+  const inv = invoice({ down: { amountCents: 10000, method: 'transfer' },
+    lines: [{ description: 'Test Product D', qtyMilli: 12000, unitCents: 2500, zeroRated: false }] });   // 300.00 + 12.5%
+  assert.equal(inv.subtotalCents, 30000);
+  assert.equal(inv.gstCents, 3750);
+  assert.equal(inv.totalCents, 33750);
+  assert.equal(calc.balance(inv), 23750);
+  assert.equal(calc.status(inv, NOW), 'partial');
+});
+
+test('a payment must be more than 0 and no more than the balance; the down payment no more than the total', () => {
+  const inv = invoice({ totalCents: 30000 });
+  assert.equal(calc.validatePayment(inv, pay(30000), NOW), null);
+  assert.equal(calc.validatePayment(inv, pay(30001), NOW), "That's more than the balance of $300.00.");
+  assert.equal(calc.validatePayment(inv, pay(30001), NOW, { downPayment: true }), "The down payment can't be more than the total of $300.00.");
+  for (const bad of [0, -500, 12.5, '100', null, undefined]) {
+    assert.equal(calc.validatePayment(inv, pay(bad), NOW), 'Enter an amount more than $0.00.', String(bad));
+  }
+  assert.equal(calc.validatePayment(inv, pay(100, { method: 'cheque' }), NOW), 'Choose how it was paid.');
+  assert.equal(calc.validatePayment(inv, pay(100, { method: undefined }), NOW), 'Choose how it was paid.');
+  for (const m of ['cash', 'card', 'transfer']) assert.equal(calc.validatePayment(inv, pay(100, { method: m }), NOW), null);
+  assert.equal(calc.validatePayment(inv, pay(100, { date: '' }), NOW), 'Enter the date it was paid.');
+  assert.equal(calc.validatePayment(inv, pay(100, { date: '2026-11-27' }), NOW), "The payment can't be dated before the invoice (28 Nov 2026).");
+  assert.equal(calc.validatePayment(inv, pay(100, { date: '2026-11-29' }), NOW), "The payment can't be dated in the future.");
+  // A refused payment throws "Not saved" and changes nothing; an accepted one returns a new record.
+  assert.throws(() => calc.addPayment(inv, pay(30001), NOW), /^Error: Not saved: That's more than the balance of \$300\.00\.$/);
+  const after = calc.addPayment(deepFreeze(invoice()), pay(5000, { note: ' first ' }), NOW);
+  assert.deepEqual(after.payments, [{ ref: 'INV-0042-P1', date: '2026-11-28', amountCents: 5000, method: 'cash', note: 'first', at: NOW.toISOString() }]);
+});
+
+test('status is void, paid, overdue, partial or unpaid, in that order; due today is not overdue', () => {
+  const unpaid = invoice({ due: '2026-11-28' });                                   // due today
+  assert.equal(calc.status(unpaid, NOW), 'unpaid');
+  assert.equal(calc.daysOverdue(unpaid, NOW), 0);
+  assert.equal(calc.status(unpaid, new Date(2026, 10, 28, 23, 59)), 'unpaid', 'still due today at 23:59');
+  assert.equal(calc.status(unpaid, new Date(2026, 10, 29, 0, 0)), 'overdue', 'overdue from the next day');
+  assert.equal(calc.daysOverdue(unpaid, new Date(2026, 10, 29, 0, 0)), 1);
+  assert.equal(calc.daysOverdue(unpaid, new Date(2026, 11, 8, 15, 0)), 10);
+
+  const partial = calc.addPayment(invoice({ due: '2026-11-28' }), pay(100), NOW);
+  assert.equal(calc.status(partial, NOW), 'partial');
+  assert.equal(calc.status(partial, new Date(2026, 11, 1)), 'overdue', 'part paid and past due is overdue');
+
+  const paid = calc.addPayment(invoice({ due: '2026-11-28' }), pay(30000), NOW);
+  assert.equal(calc.status(paid, new Date(2027, 0, 1)), 'paid', 'a paid invoice is never overdue');
+  assert.equal(calc.daysOverdue(paid, new Date(2027, 0, 1)), 0);
+
+  assert.equal(calc.status({ ...unpaid, voided: true }, new Date(2027, 0, 1)), 'void', 'void wins over overdue');
+  assert.equal(calc.status({ ...paid, voided: true }, NOW), 'void', 'void wins over paid');
+});
+
+test('the due date defaults to 14 days later and can never be before the invoice date', () => {
+  assert.equal(calc.DUE_DAYS, 14);
+  assert.equal(calc.defaultDueDate(NOW), '2026-12-12');
+  assert.equal(calc.defaultDueDate(new Date(2026, 11, 25, 18, 0)), '2027-01-08', 'across the new year');
+  assert.equal(calc.validateDueDate(NOW, '2026-11-28'), null, 'the same day is fine');
+  assert.equal(calc.validateDueDate(NOW.toISOString(), '2026-12-12'), null);
+  assert.equal(calc.validateDueDate(NOW, '2026-11-27'), "The due date can't be before the invoice date.");
+  assert.equal(calc.validateDueDate(NOW, ''), 'Enter a due date.');
+  assert.equal(calc.validateDueDate(NOW, '2026-02-30'), 'Enter a due date.');
+});
+
+test('an invoice needs a customer name (a missing phone is only a warning) and payments within the total', () => {
+  assert.equal(calc.validateInvoice(invoice()), null);
+  assert.equal(calc.validateInvoice(invoice({ name: '  ' })), "Enter the customer's name: an invoice has to say who owes the money.");
+  assert.equal(calc.validateInvoice(invoice({ phone: '' })), null, 'no phone is allowed...');
+  assert.equal(calc.needsPhone({ name: 'X', phone: '' }), true, '...but flagged');
+  assert.equal(calc.needsPhone({ name: 'X', phone: '12' }), true, 'a number WhatsApp cannot use is flagged too');
+  assert.equal(calc.needsPhone({ name: 'X', phone: '622-1234' }), false);
+  assert.equal(calc.validateInvoice(invoice({ due: '2026-11-01' })), "The due date can't be before the invoice date.");
+  assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 30001, method: 'cash' } })), 'The payments add up to more than the invoice total.');
+  assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 0, method: 'cash' } })), 'A payment must be more than $0.00.');
+  assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 100, method: '' } })), 'A payment has no valid method (cash, card or transfer).');
+  const two = calc.addPayment(invoice(), pay(100), NOW);
+  assert.equal(calc.validateInvoice({ ...two, payments: [two.payments[0], two.payments[0]] }), 'Two payments share the reference INV-0042-P1.');
+  assert.equal(calc.validateInvoice({ ...two, payments: [{ ...two.payments[0], date: '2026-11-01' }] }), 'A payment is dated before the invoice.');
+  assert.equal(calc.validateInvoice({ ...two, payments: 'x' }), 'The payments list is damaged.');
+  assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 30000, method: 'card' } })), null, 'paying it all up front is fine');
+});
+
+test('payment references are INV-0042-P1, -P2...; never reused after an undo', () => {
+  let inv = invoice({ down: { amountCents: 5000, method: 'cash' } });
+  assert.deepEqual(inv.payments.map((p) => p.ref), ['INV-0042-P1']);
+  assert.equal(calc.nextPaymentRef(inv), 'INV-0042-P2');
+  inv = calc.addPayment(inv, pay(1000), NOW);
+  assert.equal(inv.payments[1].ref, 'INV-0042-P2');
+  inv = calc.removeLastPayment(inv, NOW);
+  assert.equal(calc.nextPaymentRef(inv), 'INV-0042-P3', 'P2 may already have been shared');
+  inv = calc.addPayment(inv, pay(2000), NOW);
+  assert.deepEqual(inv.payments.map((p) => p.ref), ['INV-0042-P1', 'INV-0042-P3']);
+  assert.equal(calc.nextPaymentRef({ number: 'SHOP-P0007', payments: [] }), 'SHOP-P0007-P1', 'a prefix ending in P is fine');
+});
+
+test('undo removes only the most recent payment and logs it in the history', () => {
+  const later = new Date(2026, 10, 28, 16, 0);
+  let inv = calc.addPayment(invoice(), pay(10000), NOW);
+  inv = calc.addPayment(inv, pay(20000, { method: 'transfer' }), NOW);
+  assert.equal(calc.status(inv, NOW), 'paid');
+  const before = deepFreeze(inv);
+  const undone = calc.removeLastPayment(before, later);
+  assert.deepEqual(undone.payments.map((p) => p.ref), ['INV-0042-P1']);
+  assert.deepEqual(undone.history, [{ at: later.toISOString(), action: 'payment-removed', payment: before.payments[1] }]);
+  assert.equal(calc.status(undone, NOW), 'partial');
+  assert.equal(calc.balance(undone), 20000);
+  const none = calc.removeLastPayment(undone, later);
+  assert.equal(none.payments.length, 0);
+  assert.equal(none.history.length, 2, 'both removals are kept');
+  assert.equal(calc.status(none, NOW), 'unpaid');
+  assert.throws(() => calc.removeLastPayment(none, later), /Not saved: this invoice has no payments to remove/);
+  assert.throws(() => calc.removeLastPayment({ ...inv, voided: true }, later), /void/);
+});
+
+test('once anything is paid, items, total and customer are locked; due date, notes and phone stay editable', () => {
+  const later = new Date(2026, 10, 29, 9, 0);
+  const lines = [{ description: 'Test Product A', qtyMilli: 2000, unitCents: 350, zeroRated: false }];
+  // Unpaid: everything can change; the totals are recalculated.
+  const open = invoice();
+  assert.equal(calc.canEditLines(open), true);
+  const edited = calc.editInvoice(open, { lines, customer: { name: 'Test Customer B', phone: '+501 000-0002' } }, later);
+  assert.equal(edited.totalCents, 788);   // 7.00 + 12.5% GST (0.875 -> 0.88)
+  assert.equal(edited.customer.name, 'Test Customer B');
+  assert.deepEqual(edited.history, [{ at: later.toISOString(), action: 'edited', changes: { customer: ['Test Customer A', 'Test Customer B'], total: [30000, 788] } }]);
+  // Paid something: locked.
+  const paid = calc.addPayment(open, pay(100), NOW);
+  assert.equal(calc.canEditLines(paid), false);
+  assert.throws(() => calc.editInvoice(paid, { lines }, later), /locked\. Void it and issue a new one/);
+  assert.throws(() => calc.editInvoice(paid, { customer: { name: 'Someone else' } }, later), /locked/);
+  const ok = calc.editInvoice(paid, { dueDate: '2026-12-31', notes: ' Pay at the shop ', phone: '+501 000-0009' }, later);
+  assert.equal(ok.dueDate, '2026-12-31');
+  assert.equal(ok.notes, 'Pay at the shop');
+  assert.equal(ok.customer.phone, '+501 000-0009');
+  assert.equal(ok.totalCents, paid.totalCents);
+  assert.deepEqual(ok.history.at(-1).changes, { dueDate: ['2026-12-12', '2026-12-31'], notes: ['', 'Pay at the shop'], phone: ['+501 000-0001', '+501 000-0009'] });
+  assert.throws(() => calc.editInvoice(paid, { dueDate: '2026-11-01' }, later), /due date can't be before the invoice date/);
+  assert.equal(calc.editInvoice(paid, { dueDate: paid.dueDate, notes: '' }, later), paid, 'nothing changed: same record, no history');
+  assert.throws(() => calc.editInvoice({ ...paid, voided: true }, { notes: 'x' }, later), /void/);
+});
+
+test('void: no payments, no undo, and nothing owed', () => {
+  const inv = { ...calc.addPayment(invoice({ due: '2026-11-01', date: at(1) }), pay(5000), NOW), voided: true };
+  assert.equal(calc.status(inv, NOW), 'void');
+  assert.equal(calc.daysOverdue(inv, NOW), 0);
+  assert.equal(calc.validatePayment(inv, pay(100), NOW), "This invoice is void, so it can't take payments.");
+  assert.throws(() => calc.removeLastPayment(inv, NOW), /void/);
+  assert.deepEqual(calc.customerBalances([inv], NOW), []);
+  assert.equal(calc.canEditLines(inv), false);
+});
+
+test('customerBalances: open invoices per customer (phone first, then name), most overdue first', () => {
+  const records = [
+    invoice({ id: 1, number: 'INV-0001', date: at(1), due: '2026-11-18', totalCents: 10000 }),                              // A, 10 days overdue
+    invoice({ id: 2, number: 'INV-0002', date: at(2), due: '2026-12-02', totalCents: 5000, phone: '501-000-0001' }),         // A, other format
+    invoice({ id: 3, number: 'INV-0003', date: at(3), due: '2026-12-05', totalCents: 2000, name: ' test customer a ', phone: '' }), // A by name
+    calc.addPayment(invoice({ id: 4, number: 'INV-0004', date: at(4), due: '2026-12-20', totalCents: 9000, name: 'Test Customer B', phone: '' }), pay(4000), NOW),
+    invoice({ id: 5, number: 'INV-0005', date: at(5), due: '2026-11-20', totalCents: 7000, name: 'Test Company Ltd', phone: '+501 000-0010' }), // 8 days overdue
+    calc.addPayment(invoice({ id: 6, number: 'INV-0006', date: at(6), totalCents: 3000, name: 'Paid Up' }), pay(3000), NOW), // paid
+    { ...invoice({ id: 7, number: 'INV-0007', date: at(7), totalCents: 8000, name: 'Voided' }), voided: true },
+    receipt.buildReceipt({ customer: { name: 'Walk-in', phone: '' }, paymentMethod: 'cash',
+      lines: [{ description: 'x', qtyMilli: 1000, unitCents: 100, zeroRated: true }] }, settings, at(8)),
+  ];
+  const b = calc.customerBalances(records, NOW);
+  assert.deepEqual(b.map((g) => g.name), ['test customer a', 'Test Company Ltd', 'Test Customer B']);
+  const [a, company, cb] = b;
+  assert.equal(a.owedCents, 17000);
+  assert.equal(a.overdueCents, 10000);
+  assert.equal(a.count, 3);
+  assert.equal(a.daysOverdue, 10);
+  assert.equal(a.phone, '501-000-0001', 'the newest usable phone');
+  assert.deepEqual(a.invoices.map((i) => [i.number, i.balanceCents, i.daysOverdue, i.status]),
+    [['INV-0001', 10000, 10, 'overdue'], ['INV-0002', 5000, 0, 'unpaid'], ['INV-0003', 2000, 0, 'unpaid']]);
+  assert.deepEqual([company.owedCents, company.overdueCents, company.daysOverdue], [7000, 7000, 8]);
+  assert.deepEqual([cb.owedCents, cb.overdueCents, cb.count, cb.phone], [5000, 0, 1, '']);
+  assert.equal(cb.invoices[0].status, 'partial');
+  // Nobody overdue: the most owed first.
+  const c = invoice({ id: 9, number: 'INV-0009', date: at(9), due: '2026-12-24', totalCents: 9000, name: 'Test Customer C', phone: '+501 000-0003' });
+  assert.deepEqual(calc.customerBalances([records[3], c], NOW).map((g) => [g.name, g.owedCents]), [['Test Customer C', 9000], ['Test Customer B', 5000]]);
+  assert.deepEqual(calc.customerBalances([], NOW), []);
+});
+
+test('GST timing: an invoice is a sale on its date for its full total, paid or not; payments are not new sales', () => {
+  const r = receipt.buildReceipt({ customer: { name: '', phone: '' }, paymentMethod: 'cash',
+    lines: [{ description: 'Soda', qtyMilli: 4000, unitCents: 250, zeroRated: false }] }, settings, at(10));   // 10.00 + 1.25 GST
+  const credit = invoice({ id: 2, number: 'INV-0002', date: at(12), lines: [{ description: 'Test Product D', qtyMilli: 4000, unitCents: 2500, zeroRated: false }] });
+  // 100.00 + 12.50 GST: a down payment on 12 Nov and the rest on 3 Dec. Counted once, in full, on 12 Nov.
+  let paidLater = calc.addPayment(credit, pay(5000, { date: '2026-11-12' }), NOW);
+  paidLater = calc.addPayment(paidLater, pay(6250, { date: '2026-12-03' }), new Date(2026, 11, 3, 12, 0));
+  assert.equal(calc.status(paidLater, new Date(2026, 11, 3)), 'paid');
+  const records = [r, paidLater, { ...invoice({ id: 3, number: 'INV-0003', date: at(13) }), voided: true }];
+  const nov = summary.summarize(records, { from: new Date(2026, 10, 1), to: new Date(2026, 11, 1) });
+  assert.equal(nov.count, 2, 'the receipt and the invoice; the void invoice is left out');
+  assert.equal(nov.totalCents, 1125 + 11250);
+  assert.equal(nov.gstCents, 125 + 1250);
+  const gst = stats.gstSummary(records, '2026-11');
+  assert.equal(gst.gstCents, 125 + 1250);
+  assert.equal(gst.count, 2);
+  const dec = summary.summarize(records, { from: new Date(2026, 11, 1), to: new Date(2027, 0, 1) });
+  assert.equal(dec.count, 0, 'a payment in December is not a December sale');
+});

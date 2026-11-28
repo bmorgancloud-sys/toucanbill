@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const backup = require('../js/backup.js');
+const calc = require('../js/calc.js');
+const receiptJs = require('../js/receipt.js');
 
 const NOW = new Date(2026, 10, 20, 15, 30);
 
@@ -26,7 +28,7 @@ function dump() {
 test('build: header, settings without counters or device keys, counters section', () => {
   const b = backup.build(dump(), NOW);
   assert.equal(b.app, 'ResiboBZ');
-  assert.equal(b.schemaVersion, 2);
+  assert.equal(b.schemaVersion, 3);
   assert.equal(b.exportedAt, NOW.toISOString());
   assert.deepEqual(b.counters, { receipt: 3, quote: 0 });
   assert.equal(b.settings.logo.dataUrl, 'data:image/png;base64,iVBOR');
@@ -97,13 +99,15 @@ function quoteDoc(id, number, extra = {}) {
   return { ...receipt(id, number), type: 'quote', validUntil: '2026-12-04', notes: '50% deposit', ...extra };
 }
 
-test('v2 round trip keeps quotes and the quote counter; summary counts quotes', () => {
+test('a format 2 file keeps importing unchanged: quotes, the quote counter; summary counts quotes', () => {
   const d = dump();
   d.settings.counter_quote = 3;
   d.quotes = [quoteDoc(1, 'QT-0001'), quoteDoc(2, 'QT-0002', { cancelledAt: NOW.toISOString() }),
     quoteDoc(3, 'QT-0003', { convertedAt: NOW.toISOString(), receiptId: 3, receiptNumber: 'INV-0003' })];
-  const b = backup.parse(JSON.stringify(backup.build(d, NOW)));
+  const file = { ...backup.build(d, NOW), schemaVersion: 2 };
+  const b = backup.parse(JSON.stringify(file));
   assert.equal(b.schemaVersion, 2);
+  assert.deepEqual(b.receipts, file.receipts, 'records exactly as in the file');
   assert.deepEqual(b.quotes, d.quotes);
   assert.deepEqual(backup.countersFor(b), { receipt: 3, quote: 3 });
   assert.equal(backup.summary(b), '3 receipts, 3 quotes, 1 product, 1 customer, exported 2026-11-20');
@@ -128,4 +132,73 @@ test('v2 requires the quotes list and checks quote dates and numbers', () => {
   assert.throws(() => backup.parse(JSON.stringify(c)), /valid-until/);
   const dup = backup.build({ ...dump(), quotes: [quoteDoc(1, 'QT-0001'), quoteDoc(2, 'QT-0001')] }, NOW);
   assert.throws(() => backup.parse(JSON.stringify(dup)), /share number QT-0001/);
+});
+
+// ---- Format 3: invoices (credit sales and down payments) ----
+
+const store = { gstRateBp: 1250, business: { name: 'Test Store' }, receiptFooter: '' };
+
+/** A saved invoice as db.js stores it: numbered, refs filled in, one more payment, one undone. */
+function invoiceDoc(id, number) {
+  const made = receiptJs.buildInvoice({
+    customer: { name: 'Test Customer A', phone: '+501 000-0001' },
+    lines: [{ description: 'Test Product F', qtyMilli: 1000, unitCents: 30000, zeroRated: true }],
+    dueDate: '2026-12-04', notes: 'Pay by transfer', downPayment: { amountCents: 10000, method: 'cash' },
+  }, store, NOW);
+  let inv = { ...made, id, number, payments: made.payments.map((p, i) => ({ ...p, ref: number + '-P' + (i + 1) })) };
+  inv = calc.addPayment(inv, { amountCents: 5000, method: 'transfer', date: '2026-11-20' }, NOW);
+  inv = calc.addPayment(inv, { amountCents: 1000, method: 'card', date: '2026-11-20' }, NOW);
+  return calc.removeLastPayment(inv, NOW);   // P3 undone: kept in the history
+}
+
+test('format 3 round trip keeps invoices, their payments and history; summary counts invoices', () => {
+  const d = dump();
+  d.settings.counter_receipt = 4;
+  d.receipts.push(invoiceDoc(4, 'INV-0004'));
+  const file = backup.build(d, NOW);
+  assert.equal(file.schemaVersion, 3);
+  const b = backup.parse(JSON.stringify(file));
+  assert.deepEqual(b.receipts, d.receipts);
+  const inv = b.receipts[3];
+  assert.deepEqual(inv.payments.map((p) => [p.ref, p.amountCents]), [['INV-0004-P1', 10000], ['INV-0004-P2', 5000]]);
+  assert.equal(inv.history[0].payment.ref, 'INV-0004-P3');
+  assert.equal(calc.balance(inv), 15000);
+  assert.deepEqual(backup.countersFor(b), { receipt: 4, quote: 0 }, 'invoices share the receipt counter');
+  assert.equal(backup.summary(b), '3 receipts, 1 invoice, 1 product, 1 customer, exported 2026-11-20');
+});
+
+test('format 1 and 2 records import unchanged and read as paid receipts', () => {
+  for (const version of [1, 2]) {
+    const file = { ...backup.build(dump(), NOW), schemaVersion: version };
+    if (version === 1) { delete file.quotes; delete file.counters.quote; }
+    const b = backup.parse(JSON.stringify(file));
+    assert.deepEqual(b.receipts, file.receipts, 'format ' + version + ': nothing rewritten');
+    for (const r of b.receipts) {
+      assert.equal(r.kind, undefined);
+      assert.equal(calc.kindOf(r), 'receipt');
+      assert.equal(calc.balance(r), 0);
+      assert.equal(calc.status(r, NOW), 'paid');
+    }
+  }
+});
+
+test('format 3 rejects damaged invoices with a clear message', () => {
+  const bad = (mutate, re) => {
+    const d = dump();
+    d.receipts.push(invoiceDoc(4, 'INV-0004'));
+    const file = backup.build(d, NOW);
+    mutate(file, file.receipts[3]);
+    assert.throws(() => backup.parse(JSON.stringify(file)), re);
+  };
+  bad((f, inv) => { inv.payments.push({ ref: 'INV-0004-P4', date: '2026-11-21', amountCents: 20000, method: 'cash', note: '' }); },
+    /Invoice INV-0004: The payments add up to more than the invoice total/);
+  bad((f, inv) => { inv.payments[1].ref = 'INV-0004-P1'; }, /share the reference INV-0004-P1/);
+  bad((f, inv) => { inv.payments[1].ref = 'INV-9999-P2'; }, /damaged payment reference/);
+  bad((f, inv) => { inv.payments[0].method = 'cheque'; }, /no valid method/);
+  bad((f, inv) => { inv.payments[0].amountCents = 0; }, /more than \$0\.00/);
+  bad((f, inv) => { inv.dueDate = '2026-11-01'; }, /due date can't be before the invoice date/);
+  bad((f, inv) => { inv.customer.name = ''; }, /customer's name/);
+  bad((f, inv) => { inv.payments = null; }, /payments list is damaged/);
+  bad((f, inv) => { inv.kind = 'layaway'; }, /receipt INV-0004 is damaged/);
+  bad((f) => { f.schemaVersion = 2; }, /INV-0004 is an invoice, which needs a format 3 backup/);
 });

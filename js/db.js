@@ -244,16 +244,25 @@
 
   /**
    * Number and save a new receipt/quote in ONE transaction, so a failed save never burns a number.
-   * Returns the saved record (with id and number).
+   * An invoice (receipt.buildInvoice) is saved as a 'receipt': it takes the next number of the same INV- series,
+   * is refused unless calc.validateInvoice passes, and its down payment gets its reference ("INV-0042-P1")
+   * in the same transaction. Returns the saved record (with id and number).
    */
   async function saveNewDocument(type, record) {
     assertDocType(type);
     const checked = receipt.withTotals(record); // totals always recalculated from the lines; throws before any write
+    const invoice = calc.isInvoice(checked);
+    if (invoice) {
+      if (type !== 'receipt') throw new Error('Not saved: an invoice is saved with the receipts.');
+      const err = calc.validateInvoice(checked);
+      if (err) throw new Error('Not saved: ' + err);
+    }
     const { store } = DOC_TYPES[type];
     const idb = await open();
     const tx = idb.transaction(['settings', store], 'readwrite');
     const number = await takeNumber(tx.objectStore('settings'), type);
     const doc = { ...checked, number };
+    if (invoice) doc.payments = doc.payments.map((p, i) => ({ ...p, ref: number + '-P' + (i + 1) }));
     delete doc.id;
     const id = await promisify(tx.objectStore(store).add(doc));
     await txDone(tx);
@@ -263,8 +272,9 @@
   // ---- Void ----
 
   /**
-   * Mark a receipt void. Never deletes it, and its number is never reused.
-   * Voiding twice keeps the first voidedAt/voidReason. Returns the updated record.
+   * Mark a receipt or invoice void. Never deletes it, and its number is never reused.
+   * Voiding twice keeps the first voidedAt/voidReason. An invoice also logs it in its history, with what had been
+   * paid (voiding refunds nothing). Returns the updated record.
    */
   async function voidReceipt(id, reason = '', now = new Date()) {
     const idb = await open();
@@ -276,11 +286,50 @@
       r.voided = true;
       r.voidedAt = now.toISOString();
       r.voidReason = String(reason || '').trim();
+      if (calc.isInvoice(r)) {
+        r.history = [...(r.history || []), { at: r.voidedAt, action: 'voided', reason: r.voidReason, paidCents: calc.amountPaid(r) }];
+      }
       store.put(r);
     }
     await txDone(tx);
     return r;
   }
+
+  // ---- Invoices (rules in js/calc.js) ----
+
+  /**
+   * Read, change and write one invoice in ONE transaction. change(invoice) returns the new record, or throws
+   * ("Not saved: ...") to refuse, which aborts with nothing written. Two quick taps queue up, so the second sees
+   * the first one's payment. Returns the saved record.
+   */
+  async function changeInvoice(id, change) {
+    const idb = await open();
+    const tx = idb.transaction('receipts', 'readwrite');
+    const done = txDone(tx);
+    const store = tx.objectStore('receipts');
+    let inv, next;
+    try {
+      inv = await promisify(store.get(id));
+      if (!inv || !calc.isInvoice(inv)) throw new Error('Invoice not found');
+      next = change(inv);
+    } catch (err) {
+      try { tx.abort(); } catch {}
+      await done.catch(() => {});
+      throw err;
+    }
+    if (next !== inv) store.put(next);
+    await done;
+    return next;
+  }
+
+  /** Add a payment { amountCents, method, date: 'YYYY-MM-DD', note } to invoice `id` (calc.addPayment rules). */
+  const recordPayment = (id, payment, now = new Date()) => changeInvoice(id, (inv) => calc.addPayment(inv, payment, now));
+
+  /** Take off invoice `id`'s most recent payment; it stays in the invoice's history (calc.removeLastPayment). */
+  const undoLastPayment = (id, now = new Date()) => changeInvoice(id, (inv) => calc.removeLastPayment(inv, now));
+
+  /** Change invoice `id`: due date, notes and phone any time; customer and lines only while unpaid (calc.editInvoice). */
+  const updateInvoice = (id, changes, now = new Date()) => changeInvoice(id, (inv) => calc.editInvoice(inv, changes, now));
 
   // ---- Quotes ----
 
@@ -435,6 +484,7 @@
     getSetting, setSetting, setSettings, getSettings, ensureDefaults,
     nextNumber, saveNewDocument,
     voidReceipt,
+    recordPayment, undoLastPayment, updateInvoice,
     updateQuote, cancelQuote, saveConvertedReceipt,
     dumpAll, replaceAll,
   };

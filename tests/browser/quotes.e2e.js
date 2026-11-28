@@ -352,7 +352,7 @@ test('7. export, clear, import restores quotes and the QT counter; an old Phase 
   await waitFor('!!window.__dl', 'backup download');
   const { name, text } = await evaluate('window.__dl');
   const file = JSON.parse(text);
-  assert.equal(file.schemaVersion, 2);
+  assert.equal(file.schemaVersion, 3);
   assert.equal(file.quotes.length, 7);
   assert.equal(file.counters.quote, 7);
   const before = await evaluate(`db.dumpAll()`);

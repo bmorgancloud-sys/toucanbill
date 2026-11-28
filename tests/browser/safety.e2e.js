@@ -224,7 +224,7 @@ test('backup banner: "Back up your receipts" exports from New Receipt; Settings 
   await waitFor(`window.__dls.length === 1 && !document.querySelector('.backup-banner')`, 'export from banner');
   const file = JSON.parse(await evaluate('window.__dls[0].text'));
   assert.equal(file.app, 'ResiboBZ');
-  assert.equal(file.schemaVersion, 2);
+  assert.equal(file.schemaVersion, 3);
   for (const k of ['settings', 'counters', 'products', 'customers', 'receipts', 'quotes']) assert.ok(k in file, 'backup has ' + k);
   assert.equal(file.receipts.length, await count('receipts'));
 
