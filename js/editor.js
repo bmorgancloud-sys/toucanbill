@@ -1,15 +1,19 @@
 /*
- * editor.js: the document editor shared by New Receipt (views/new.js) and the quote editor
- * (views/quote-edit.js). Exposes global `editor`.
+ * editor.js: the document editor shared by New Receipt / New Invoice (views/new.js), the invoice editor
+ * (views/invoice-edit.js) and the quote editor (views/quote-edit.js). Exposes global `editor`.
  *
  * Customer fields with type-ahead, line items with the zero-rated toggle, live totals, validation,
  * and auto-save of the customer/products after a successful save (js/autosave.js).
- * mode 'receipt' adds the payment method; mode 'quote' adds "Valid until" and "Notes / terms".
+ * mode 'receipt' adds the payment method; mode 'quote' adds "Valid until" and "Notes / terms";
+ * mode 'invoice' (js/calc.js rules) needs a customer name, warns when there is no phone (reminders go by
+ * WhatsApp), and adds the due date, notes and an optional "Down payment today" (left out when editing).
  *
  * The caller owns the draft (a plain object from newDraft()/fromDocument()); inputs hold raw
  * strings and are parsed to cents/thousandths for totals and on save. The caller does the saving:
- *   editor.mount(el, { draft, mode, saveLabel, docWord, save: async (input, settings) => savedDoc })
- * input = { customer, lines: [{description, qtyMilli, unitCents, zeroRated}], paymentMethod | validUntil+notes }
+ *   editor.mount(el, { draft, mode, saveLabel, docWord, save: async (input, settings) => savedDoc,
+ *                      invoiceDate, editing })   // invoice: its date (due date check), and editing = no down payment
+ * input = { customer, lines: [{description, qtyMilli, unitCents, zeroRated}],
+ *           paymentMethod | validUntil+notes | dueDate+notes+downPayment ({ amountCents, method } or null) }
  */
 (function () {
   'use strict';
@@ -20,15 +24,19 @@
 
   const CUSTOMER_KEYS = ['customerName', 'customerPhone', 'customerTin', 'customerAddress'];
 
-  /** Empty draft. Quote drafts also get validUntil (today + 14 days) and notes. */
+  /**
+   * Empty draft. Quote drafts also get validUntil (today + 14 days) and notes; invoice drafts a due date
+   * (today + 14 days), notes and an empty down payment.
+   */
   function newDraft(mode = 'receipt', now = new Date()) {
     const d = { customerName: '', customerPhone: '', customerTin: '', customerAddress: '', lines: [newLine()] };
     if (mode === 'quote') Object.assign(d, { validUntil: quote.defaultValidUntil(now), notes: '' });
+    else if (mode === 'invoice') Object.assign(d, { dueDate: calc.defaultDueDate(now), notes: '', downAmount: '', downMethod: 'cash' });
     else d.paymentMethod = 'cash';
     return d;
   }
 
-  /** Draft pre-filled from a saved receipt/quote (editing a quote, or converting one to a receipt). */
+  /** Draft pre-filled from a saved receipt/quote/invoice (editing it, or converting a quote to a receipt). */
   function fromDocument(doc, mode = 'receipt') {
     const d = newDraft(mode);
     const c = doc.customer || {};
@@ -39,16 +47,26 @@
       }));
     }
     if (mode === 'quote') Object.assign(d, { validUntil: doc.validUntil || d.validUntil, notes: doc.notes || '' });
+    if (mode === 'invoice') Object.assign(d, { dueDate: doc.dueDate || d.dueDate, notes: doc.notes || '' });
     return d;
+  }
+
+  /**
+   * The same customer and items as a draft for another mode (the New tab's Receipt / Invoice switch). Fields typed
+   * in either mode are kept, so switching back and forth loses nothing.
+   */
+  function withMode(draft, mode, now = new Date()) {
+    return Object.assign(newDraft(mode, now), draft, { mode });
   }
 
   function isBlank(l) {
     return !l.description.trim() && !l.price.trim();
   }
 
-  /** True if the draft has a customer detail or a non-blank line typed in. */
+  /** True if the draft has a customer detail, a non-blank line, notes or a down payment typed in. */
   function hasContent(draft) {
-    return CUSTOMER_KEYS.some((k) => draft[k].trim()) || draft.lines.some((l) => !isBlank(l));
+    return CUSTOMER_KEYS.some((k) => draft[k].trim()) || draft.lines.some((l) => !isBlank(l))
+      || !!String(draft.notes || '').trim() || !!String(draft.downAmount || '').trim();
   }
 
   /** True if qty × price is too big to add up exactly (at the highest rate, 100%). */
@@ -66,7 +84,8 @@
   }
 
   async function mount(el, opts) {
-    const { draft, mode = 'receipt', saveLabel = 'Save', docWord = 'Receipt' } = opts;
+    const { draft, mode = 'receipt', saveLabel = 'Save', docWord = 'Receipt', invoiceDate = new Date(), editing = false } = opts;
+    const isInvoice = mode === 'invoice';
     const [settings, products, customers] = await Promise.all([
       db.getSettings(), db.getAll('products'), db.getAll('customers'),
     ]);
@@ -106,7 +125,7 @@
       ? h('div', { class: 'card setup-hint' },
           'Add your business name and GST TIN in ',
           h('a', { href: '#/settings' }, 'Settings'),
-          ' so they appear on ' + (mode === 'quote' ? 'quotes.' : 'receipts.'))
+          ' so they appear on ' + (mode === 'quote' ? 'quotes.' : isInvoice ? 'invoices.' : 'receipts.'))
       : null;
 
     // ---- Customer ----
@@ -116,13 +135,19 @@
     const custAddress = h('textarea', { rows: 2, maxlength: 300 });
     custAddress.value = draft.customerAddress;
     const custInputs = { customerName: custName, customerPhone: custPhone, customerTin: custTin, customerAddress: custAddress };
+    // Invoice: a phone is strongly suggested (payment reminders go by WhatsApp): a warning, never a block.
+    const phoneWarning = isInvoice ? h('p', { class: 'notice phone-warning', role: 'status' },
+      'No phone number: you won\'t be able to send WhatsApp payment reminders for this invoice.') : null;
+    const updatePhoneWarning = () => { if (phoneWarning) phoneWarning.hidden = !calc.needsPhone({ phone: draft.customerPhone }); };
     for (const [key, input] of Object.entries(custInputs)) {
-      input.addEventListener('input', () => { draft[key] = input.value; });
+      input.addEventListener('input', () => { draft[key] = input.value; updatePhoneWarning(); });
     }
+    custName.addEventListener('input', () => setError(custName, ''));
     /** Put a value in a customer field (and the draft). onlyIfEmpty leaves typed text alone. */
     function fillCustomer(key, value, onlyIfEmpty) {
       if (!value || (onlyIfEmpty && custInputs[key].value.trim())) return;
       custInputs[key].value = draft[key] = value;
+      updatePhoneWarning();
     }
     // Typing a saved name exactly fills empty fields; picking a suggestion replaces them.
     custName.addEventListener('input', () => {
@@ -266,10 +291,44 @@
       },
     }, '+ Add item');
 
-    // ---- Receipt: payment method / Quote: valid until + notes ----
+    // ---- Receipt: payment method / Quote: valid until + notes / Invoice: due date, notes, down payment ----
     let extraSection;
     let validUntil = null;
-    if (mode === 'quote') {
+    let dueDate = null;
+    let downAmount = null;
+    if (isInvoice) {
+      dueDate = h('input', { type: 'date', value: draft.dueDate, required: true, min: filter.dayString(new Date(invoiceDate)) });
+      const onDue = () => { draft.dueDate = dueDate.value; setError(dueDate, ''); };
+      dueDate.addEventListener('input', onDue);
+      dueDate.addEventListener('change', onDue);
+      const notes = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'e.g. Please pay by bank transfer' });
+      notes.value = draft.notes;
+      notes.addEventListener('input', () => { draft.notes = notes.value; });
+      let down = null;
+      if (!editing) {
+        downAmount = h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: draft.downAmount, placeholder: '0.00', maxlength: 14, autocomplete: 'off' });
+        downAmount.addEventListener('input', () => { draft.downAmount = downAmount.value; setError(downAmount, ''); });
+        down = h('div', { class: 'down-payment' },
+          h('h3', null, 'Down payment today'),
+          h('p', { class: 'field-hint' }, 'Optional. Leave blank for a credit sale with nothing paid yet.'),
+          field('Amount paid now ($)', downAmount),
+          h('fieldset', { class: 'segmented' },
+            h('legend', null, 'Paid by'),
+            receipt.PAYMENT_METHODS.map((m) => [
+              h('input', {
+                type: 'radio', name: 'down-method', id: 'down-' + m.id, value: m.id,
+                checked: draft.downMethod === m.id,
+                onchange: () => { draft.downMethod = m.id; },
+              }),
+              h('label', { for: 'down-' + m.id }, m.label),
+            ])));
+      }
+      extraSection = h('section', { class: 'card' },
+        h('h2', null, 'Invoice details'),
+        field('Due date', dueDate, { hint: 'After this day the invoice shows as Overdue.' }),
+        field('Notes', notes, { hint: 'Optional. Printed on the invoice.' }),
+        down);
+    } else if (mode === 'quote') {
       validUntil = h('input', { type: 'date', value: draft.validUntil, required: true });
       validUntil.addEventListener('input', () => { draft.validUntil = validUntil.value; setError(validUntil, ''); });
       validUntil.addEventListener('change', () => { draft.validUntil = validUntil.value; setError(validUntil, ''); });
@@ -309,6 +368,10 @@
       }
 
       let firstBad = null;
+      if (isInvoice && !draft.customerName.trim()) {
+        setError(custName, "Enter the customer's name: an invoice has to say who owes the money.");
+        firstBad = custName;
+      }
       const parsed = [];
       for (const l of candidates) {
         const { desc, qty, price } = l.inputs;
@@ -331,6 +394,31 @@
         setError(validUntil, 'Pick the last day this quote is valid');
         if (!firstBad) firstBad = validUntil;
       }
+      let downPayment = null;
+      if (isInvoice) {
+        const dueErr = calc.validateDueDate(invoiceDate, draft.dueDate);
+        setError(dueDate, dueErr || '');
+        if (dueErr && !firstBad) firstBad = dueDate;
+        if (downAmount) {
+          // Blank or 0: no down payment (a credit sale). Otherwise no more than the total (once the items are valid).
+          const a = calc.parseAmount(draft.downAmount);
+          let msg = a.error;
+          if (!msg && a.cents && parsed.length === candidates.length) {
+            let totalCents = null;
+            try { totalCents = money.calcTotals(parsed, rateBp).totalCents; } catch { /* too large: the item says so */ }
+            const now = new Date();
+            const pay = { amountCents: a.cents, method: draft.downMethod, date: filter.dayString(now) };
+            const problem = totalCents === null ? null
+              : calc.paymentProblem({ kind: 'invoice', totalCents, payments: [], date: now.toISOString() }, pay, now, { downPayment: true });
+            if (problem) msg = problem.message;
+            else downPayment = { amountCents: a.cents, method: draft.downMethod };
+          }
+          if (msg) {
+            setError(downAmount, msg);
+            if (!firstBad) firstBad = downAmount;
+          }
+        }
+      }
       if (firstBad) { firstBad.focus(); return; }
 
       const input = {
@@ -338,6 +426,7 @@
         lines: parsed,
       };
       if (mode === 'quote') Object.assign(input, { validUntil: draft.validUntil, notes: draft.notes });
+      else if (isInvoice) Object.assign(input, { dueDate: draft.dueDate, notes: draft.notes, downPayment });
       else input.paymentMethod = draft.paymentMethod;
 
       saveBtn.disabled = true;
@@ -378,8 +467,12 @@
       setupHint,
       h('section', { class: 'card' },
         h('h2', null, 'Customer'),
-        field('Name', custName, { hint: mode === 'quote' ? 'Optional.' : 'Optional. Leave blank for a walk-in sale.' }),
-        field('Phone', custPhone, { hint: 'Optional. Used for the WhatsApp link.' }),
+        field('Name', custName, {
+          required: isInvoice,
+          hint: isInvoice ? 'Required: an invoice has to say who owes the money.' : mode === 'quote' ? 'Optional.' : 'Optional. Leave blank for a walk-in sale.',
+        }),
+        field('Phone', custPhone, { hint: isInvoice ? 'Strongly suggested: payment reminders go by WhatsApp.' : 'Optional. Used for the WhatsApp link.' }),
+        phoneWarning,
         field('TIN', custTin, { hint: 'Optional. Printed under Bill To.' }),
         field('Address', custAddress, { hint: 'Optional. Printed under Bill To.' })),
       h('section', { class: 'items-section' },
@@ -392,7 +485,8 @@
 
     el.append(form);
     renderLines();
+    updatePhoneWarning();
   }
 
-  window.editor = { newDraft, fromDocument, hasContent, mount };
+  window.editor = { newDraft, fromDocument, withMode, hasContent, mount };
 })();

@@ -12,16 +12,19 @@
   // Kept across visits, so coming back from a receipt shows the same results.
   const state = { query: '', preset: 'all', fromDay: '', toDay: '', status: 'all' };
 
+  // Until the Receipts / Invoices switch (invoices step 3), invoices are listed here too: they open their own
+  // screen and say "Invoice · <status>" where a receipt shows its payment method.
   function row(r) {
+    const inv = calc.isInvoice(r);
     return h('li', null,
-      h('a', { class: 'list-row' + (r.voided ? ' is-void' : ''), href: '#/receipt/' + r.id },
+      h('a', { class: 'list-row' + (r.voided ? ' is-void' : ''), href: (inv ? '#/invoice/' : '#/receipt/') + r.id },
         h('span', { class: 'list-main' },
           h('span', { class: 'list-title' }, h('span', { class: 'list-title-text' }, r.number), r.voided ? h('span', { class: 'badge badge-void' }, 'VOID') : null),
           h('span', { class: 'list-sub' }, r.customer.name || 'Walk-in'),
           h('span', { class: 'list-sub' }, receipt.formatDateTime(r.date))),
         h('span', { class: 'list-end' },
           h('span', { class: 'list-amount' }, money.formatCents(r.totalCents)),
-          h('span', { class: 'list-sub' }, receipt.paymentLabel(r.paymentMethod)))));
+          h('span', { class: 'list-sub' }, inv ? 'Invoice · ' + calc.statusLabel(calc.status(r)) : receipt.paymentLabel(r.paymentMethod)))));
   }
 
   function summaryText(s) {

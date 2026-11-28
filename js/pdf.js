@@ -1,9 +1,12 @@
 /*
- * pdf.js: Letter/A4 receipt and quote PDF using jsPDF + jspdf-autotable from /lib (lazy-loaded, offline).
- * Exposes global `pdf` with documentBlob(doc) -> Promise<Blob> (receiptBlob/quoteBlob are aliases), summaryBlob
- * (Daily Summary), gstSummaryBlob (Stats: monthly GST summary) and PAGE_SIZES.
+ * pdf.js: Letter/A4 receipt, invoice and quote PDF using jsPDF + jspdf-autotable from /lib (lazy-loaded, offline).
+ * Exposes global `pdf` with documentBlob(doc) -> Promise<Blob> (receiptBlob/quoteBlob are aliases), paymentBlob
+ * (one payment's "Payment received" page), summaryBlob (Daily Summary), gstSummaryBlob (Stats: monthly GST summary)
+ * and PAGE_SIZES.
  * Quotes (doc.type === 'quote') are titled QUOTATION, show Valid until and Notes / terms, and no payment method.
- * Watermarks: VOID (voided receipt), CANCELLED (cancelled quote).
+ * Invoices (doc.kind === 'invoice', js/calc.js) are titled INVOICE: due date, amount paid, a large Balance due,
+ * the payments, payment instructions (Settings, when filled in) and notes.
+ * Watermarks: VOID (voided receipt or invoice), CANCELLED (cancelled quote), PAID (invoice paid in full, green).
  */
 (function () {
   'use strict';
@@ -24,6 +27,7 @@
   const BRAND = [13, 93, 170]; // #0D5DAA, the app's blue (--brand): title and table header
   const RULE = [221, 226, 234];
   const DANGER = [179, 38, 30];
+  const PAID_GREEN = [15, 107, 58];  // --zero
   const PT_TO_MM = 0.3528;
   const LOGO_MAX_W = 40;             // logo box, mm; the image is scaled to fit, never stretched
   const LOGO_MAX_H = 28;
@@ -95,14 +99,14 @@
    * so the document underneath stays readable. Rotated along the page diagonal; long words are
    * scaled down to fit within 80% of the diagonal.
    */
-  function drawWatermark(doc, text, pageW, pageH) {
+  function drawWatermark(doc, text, pageW, pageH, color = DANGER) {
     const angle = Math.atan2(pageH, pageW);           // radians, bottom-left to top-right
     let size = 150;
-    setFont(doc, size, 'bold', DANGER);
+    setFont(doc, size, 'bold', color);
     const maxW = Math.hypot(pageW, pageH) * 0.8;
     if (doc.getTextWidth(text) > maxW) {
       size = Math.floor(size * maxW / doc.getTextWidth(text));
-      setFont(doc, size, 'bold', DANGER);
+      setFont(doc, size, 'bold', color);
     }
     const w = doc.getTextWidth(text);
     const capH = size * PT_TO_MM * 0.72;
@@ -119,7 +123,7 @@
    * Page header shared by every document: logo + business details + GST TIN on the left,
    * big title and [label, value] meta rows on the right. Returns the y below the taller side.
    */
-  function drawHeader(doc, { b, logo, title, meta, pageW }) {
+  function drawHeader(doc, { b, logo, title, meta, pageW, titleSize = 22 }) {
     const R = pageW - M;
     const META_X = R - 58;           // left edge of the meta labels
 
@@ -139,7 +143,7 @@
     if (logoBox) leftY = Math.max(leftY, M + logoBox.h);
 
     // ---- Right: title + meta ----
-    setFont(doc, 22, 'bold', BRAND);
+    setFont(doc, titleSize, 'bold', BRAND);
     doc.text(title, R, M, { align: 'right', baseline: 'top' });
     let rightY = M + 12;
     for (const [label, value] of meta) {
@@ -161,14 +165,18 @@
     return { doc, pageW: page.w, pageH: page.h };
   }
 
-  function build(r, logo, pageSize) {
+  function build(r, logo, pageSize, { paymentInstructions = '' } = {}) {
     const fmt = money.formatCents;
     const rateText = money.formatRate(r.gstRateBp) + '%';
     const b = r.business || {};
 
     const isQuote = r.type === 'quote';
-    const kind = isQuote ? 'Quotation' : 'Receipt';
-    const watermark = r.voided ? 'VOID' : isQuote && r.cancelledAt ? 'CANCELLED' : null;
+    const isInvoice = calc.isInvoice(r);
+    const kind = isQuote ? 'Quotation' : isInvoice ? 'Invoice' : 'Receipt';
+    const paid = isInvoice ? calc.amountPaid(r) : 0;
+    const due = isInvoice ? calc.balance(r) : 0;
+    const watermark = r.voided ? 'VOID' : isQuote && r.cancelledAt ? 'CANCELLED' : isInvoice && due === 0 ? 'PAID' : null;
+    const watermarkColor = watermark === 'PAID' ? PAID_GREEN : DANGER;
 
     const { doc, pageW, pageH } = newDoc(pageSize, { title: kind + ' ' + r.number, subject: b.name || kind });
     const R = pageW - M;
@@ -179,11 +187,17 @@
         ['Date', receipt.formatDate(r.date)],
         ['Valid until', receipt.formatDay(r.validUntil) || '-'],
       ]
-      : [
-        ['Receipt no.', r.number],
-        ['Date', receipt.formatDate(r.date)],
-        ['Payment', receipt.paymentLabel(r.paymentMethod)],
-      ];
+      : isInvoice
+        ? [
+          ['Invoice no.', r.number],
+          ['Date', receipt.formatDate(r.date)],
+          ['Due date', receipt.formatDay(r.dueDate) || '-'],
+        ]
+        : [
+          ['Receipt no.', r.number],
+          ['Date', receipt.formatDate(r.date)],
+          ['Payment', receipt.paymentLabel(r.paymentMethod)],
+        ];
     if (isQuote && r.cancelledAt) {
       meta.push(['Status', 'CANCELLED']);
       meta.push(['Cancelled', receipt.formatDate(r.cancelledAt)]);
@@ -241,8 +255,8 @@
     });
     y = doc.lastAutoTable.finalY + 8;
 
-    // Keep the GST summary and totals together on one page.
-    const BLOCK_H = 40;
+    // Keep the GST summary and totals together on one page (invoices add Amount paid and Balance due).
+    const BLOCK_H = isInvoice ? 58 : 40;
     if (y + BLOCK_H > pageH - FOOTER_SPACE) {
       doc.addPage();
       y = M;
@@ -287,21 +301,42 @@
     doc.text('Total (BZD)', labelX, ty, { baseline: 'top' });
     doc.text(fmt(r.totalCents), R, ty, { align: 'right', baseline: 'top' });
 
-    // ---- Notes / terms (quotes), above the footer ----
-    if (isQuote && r.notes) {
-      let ny = Math.max(doc.lastAutoTable.finalY, ty + 8) + 10;
+    // ---- Invoice: amount paid, then a large balance due ----
+    if (isInvoice) {
+      ty += 9;
+      row('Amount paid', fmt(paid));
+      setFont(doc, 15, 'bold', BRAND);
+      doc.text('Balance due', labelX, ty, { baseline: 'top' });
+      doc.text(fmt(due), R, ty, { align: 'right', baseline: 'top' });
+      ty += 2;
+    }
+
+    // ---- Below the totals: the payments and payment instructions (invoices), notes (quotes, invoices) ----
+    let ny = Math.max(doc.lastAutoTable.finalY, ty + 8) + 10;
+    const textSection = (title, text) => {
       setFont(doc, 9.5, 'normal');
-      const lines = doc.splitTextToSize(r.notes, R - M);
-      const needed = 5 + lines.length * lineHeight(doc);
+      const needed = 5 + doc.splitTextToSize(text, R - M).length * lineHeight(doc);
       if (ny + needed > pageH - FOOTER_SPACE) {
         doc.addPage();
         ny = M;
       }
       setFont(doc, 8, 'bold', MUTED);
-      doc.text('NOTES / TERMS', M, ny, { baseline: 'top' });
+      doc.text(title, M, ny, { baseline: 'top' });
       setFont(doc, 9.5, 'normal');
-      textBlock(doc, r.notes, M, ny + 5, { maxWidth: R - M });
+      ny = textBlock(doc, text, M, ny + 5, { maxWidth: R - M }) + 8;
+    };
+    if (isInvoice && r.payments.length) {
+      ny = sectionTitle(doc, 'Payments', ny, pageH);
+      ny = gridTable(doc, ny, ['Reference', 'Date', 'Method', 'Note', 'Amount'],
+        r.payments.map((p) => [p.ref, receipt.formatDay(p.date), receipt.paymentLabel(p.method), p.note || '', fmt(p.amountCents)]),
+        {
+          foot: ['Total paid', '', '', '', fmt(paid)], rightFrom: 4,
+          columnStyles: { 0: { cellWidth: 38 }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 4: { cellWidth: 28 } },
+        }) + 8;
     }
+    const instructions = String(paymentInstructions || '').trim();
+    if (isInvoice && instructions) textSection('PAYMENT INSTRUCTIONS', instructions);
+    if ((isQuote || isInvoice) && r.notes) textSection(isQuote ? 'NOTES / TERMS' : 'NOTES', r.notes);
 
     // ---- Footer on every page ----
     const pages = doc.getNumberOfPages();
@@ -315,10 +350,70 @@
       setFont(doc, 8, 'normal', MUTED);
       doc.text(r.number, M, pageH - 8);
       if (pages > 1) doc.text('Page ' + p + ' of ' + pages, R, pageH - 8, { align: 'right' });
-      if (watermark) drawWatermark(doc, watermark, pageW, pageH);
+      if (watermark) drawWatermark(doc, watermark, pageW, pageH, watermarkColor);
     }
 
     return doc;
+  }
+
+  /**
+   * One payment's "Payment received" page: the payment (reference, date, amount, method, note) and the invoice
+   * figures as they stood after it (calc.paymentFigures). It is not a new sale, so there are no items and no GST.
+   */
+  function buildPayment(inv, ref, logo, pageSize) {
+    const fmt = money.formatCents;
+    const f = calc.paymentFigures(inv, ref);
+    if (!f) throw new Error('Payment ' + ref + ' is not on invoice ' + inv.number + '.');
+    const p = f.payment;
+    const b = inv.business || {};
+    const { doc, pageW, pageH } = newDoc(pageSize, { title: 'Payment received ' + p.ref, subject: b.name || 'Payment received' });
+    const R = pageW - M;
+
+    const meta = [['Payment ref.', p.ref], ['Date', receipt.formatDay(p.date)], ['Invoice no.', inv.number], ['Invoice date', receipt.formatDate(inv.date)]];
+    if (inv.voided) meta.push(['Status', 'INVOICE VOID']);
+    let y = drawHeader(doc, { b, logo, title: 'PAYMENT RECEIVED', titleSize: 16, meta, pageW }) + 6;
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.3);
+    doc.line(M, y, R, y);
+    y += 5;
+    const cust = inv.customer || {};
+    setFont(doc, 8, 'bold', MUTED);
+    doc.text('RECEIVED FROM', M, y, { baseline: 'top' });
+    setFont(doc, 11, 'bold');
+    y = textBlock(doc, cust.name || 'Customer', M, y + 4.5, { maxWidth: 120 });
+    setFont(doc, 9, 'normal', MUTED);
+    if (cust.phone) y = textBlock(doc, cust.phone, M, y + 0.5);
+    if (cust.tin) y = textBlock(doc, 'TIN: ' + cust.tin, M, y + 0.5);
+    y += 6;
+
+    y = sectionTitle(doc, 'This payment', y, pageH);
+    y = gridTable(doc, y, null, [
+      ['Amount paid now', fmt(p.amountCents)],
+      ['Method', receipt.paymentLabel(p.method)],
+      ...(p.note ? [['Note', p.note]] : []),
+    ], { width: 120, columnStyles: { 1: { cellWidth: 50 } } }) + 6;
+    y = sectionTitle(doc, 'Invoice ' + inv.number, y, pageH);
+    y = gridTable(doc, y, null, [
+      ['Invoice total (incl. GST)', fmt(inv.totalCents)],
+      ['Total paid to date', fmt(f.paidToDateCents)],
+    ], { foot: ['Balance remaining', fmt(f.balanceAfterCents)], width: 120, columnStyles: { 1: { cellWidth: 50 } } }) + 8;
+
+    setFont(doc, 9, 'normal', MUTED);
+    y = textBlock(doc, (f.balanceAfterCents ? '' : 'Paid in full. ') + 'Payment ' + f.number + ' on invoice ' + inv.number
+      + '. Not a new sale: GST was charged on the invoice.', M, y, { maxWidth: R - M });
+    if (inv.footer) {
+      setFont(doc, 9, 'normal', MUTED);
+      textBlock(doc, inv.footer, pageW / 2, pageH - FOOTER_SPACE + 6, { maxWidth: pageW - 2 * M - 30, align: 'center' });
+    }
+    setFont(doc, 8, 'normal', MUTED);
+    doc.text(p.ref, M, pageH - 8);
+    return doc;
+  }
+
+  /** One payment's "Payment received" PDF as a Blob, with the current logo and page size. */
+  async function paymentBlob(inv, ref) {
+    const [, logo, pageSize] = await Promise.all([ensureLibs(), db.getSetting('logo'), db.getSetting('pageSize')]);
+    return buildPayment(inv, ref, logo, pageSize).output('blob');
   }
 
   /** A small label/amount table in the GST-summary style. */
@@ -499,13 +594,14 @@
   }
 
   /**
-   * Build the PDF of a receipt or a quote (r.type === 'quote': titled QUOTATION) and return it as a Blob.
-   * Uses the current logo and page size from Settings (neither is snapshotted on the document).
+   * Build the PDF of a receipt, invoice or quote (r.type === 'quote': titled QUOTATION) and return it as a Blob.
+   * Uses the current logo, page size and payment instructions from Settings (none is snapshotted on the document).
    */
   async function documentBlob(r) {
-    const [, logo, pageSize] = await Promise.all([ensureLibs(), db.getSetting('logo'), db.getSetting('pageSize')]);
-    return build(r, logo, pageSize).output('blob');
+    const [, logo, pageSize, paymentInstructions] = await Promise.all([ensureLibs(), db.getSetting('logo'),
+      db.getSetting('pageSize'), db.getSetting('paymentInstructions')]);
+    return build(r, logo, pageSize, { paymentInstructions }).output('blob');
   }
 
-  window.pdf = { ensureLibs, documentBlob, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
+  window.pdf = { ensureLibs, documentBlob, paymentBlob, buildPayment, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
 })();

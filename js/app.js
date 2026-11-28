@@ -21,6 +21,7 @@
     stats:     { title: 'Stats' },
     settings:  { title: 'Settings' },
     receipt:   { title: 'Receipt', nav: 'history' },
+    invoice:   { title: 'Invoice', nav: 'history' },  // #/invoice/<id>, #/invoice/<id>/edit
     quote:     { title: 'Quote', nav: 'quotes' },   // #/quote/<id>, #/quote/new, #/quote/<id>/edit
     summary:   { title: 'Daily summary', nav: 'history' }, // #/summary[/YYYY-MM-DD]
   };

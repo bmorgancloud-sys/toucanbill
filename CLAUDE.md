@@ -112,7 +112,8 @@ js/safety.js        Persistent storage, backup banner/export, "Something went wr
 js/update.js        Service worker registration + "Update available, tap to reload" prompt
 js/app.js           Router, nav, view rendering
 js/views/*.js       One file per tab: new, history, quotes, stats, products, customers, settings; plus receipt (detail,
-                    #/receipt/<id>), quote (detail, #/quote/<id>) and quote-edit (#/quote/new, #/quote/<id>/edit), summary (#/summary[/YYYY-MM-DD])
+                    #/receipt/<id>), invoice (detail, #/invoice/<id>) and invoice-edit (#/invoice/<id>/edit), quote (detail,
+                    #/quote/<id>) and quote-edit (#/quote/new, #/quote/<id>/edit), summary (#/summary[/YYYY-MM-DD])
 lib/                Vendored third-party libs (jsPDF, autotable, Chart.js); versions in lib/README.md
 icons/              App icons: favicon.svg (source), favicon-32, apple-touch-icon (180), 192/512 PNGs, maskable 512 PNG
 tests/              node:test unit tests for the pure modules
@@ -140,7 +141,7 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
 "Update available, tap to reload" button at the top. Tapping it posts `SKIP_WAITING`; on `controllerchange`
 the page reloads. If something unsaved is on screen it asks first ("Not now" keeps it): the New Receipt draft
 (`Views.new.hasDraft()`, which includes a quote conversion in progress), Settings, product/customer edit
-forms and the quote editor. A waiting worker is offered again on every load, and activates by itself
+forms, the quote editor and the invoice editor. A waiting worker is offered again on every load, and activates by itself
 once every tab is closed. Other tabs that see the new worker take control reload straight away if nothing
 is unsaved, otherwise at the next navigation once the draft is empty. The first install shows no prompt.
 Installs up to `resibobz-v18` had no prompt, so `sw.js` skips waiting once when it finds one of those caches.
@@ -158,7 +159,7 @@ blue with a hairline `-webkit-text-stroke`, never `font-weight`: bold made "Cust
 and the stroke keeps an active label exactly as wide as an inactive one (layout.e2e.js checks that too).
 `#view` gets `data-view="<tab>"`; Stats widens it to 1000px. Hash routing:
 `#/<tab>[/<param>]`, e.g. `#/receipt/12`, `#/products/new`. Non-tab routes set `nav` in `TABS` (app.js)
-to highlight a tab: `#/receipt/<id>` highlights History, `#/quote/...` highlights Quotes, `#/summary` highlights History. Old `#/history/<id>` links redirect to `#/receipt/<id>`.
+to highlight a tab: `#/receipt/<id>` and `#/invoice/...` highlight History, `#/quote/...` highlights Quotes, `#/summary` highlights History. Old `#/history/<id>` links redirect to `#/receipt/<id>`.
 New Receipt saves to `#/receipt/<id>/saved` (shows "Saved. View in History" once, then drops `/saved`).
 `#/settings/backup` scrolls to the Backup card. Each view registers
 `window.Views[<tab>] = { render(ctx) }` with `ctx = { el, params, setTitle }`.
@@ -288,6 +289,19 @@ to merge. Rules live in `js/calc.js` (pure, `tests/calc.test.js`); record shape 
   is owed (`calc.customerBalances`, grouped like Top customers: phone first, then name; most overdue first).
 - `tests/browser/invoices.e2e.js` starts on the live version (bc3c00a), updates, and checks every stored row is
   unchanged and reads as paid, then exercises every db operation.
+- **Screens (Step 2):** New has a Receipt (paid now) / Invoice (pay later) switch (`editor.withMode` keeps what was
+  typed; hidden while converting a quote or correcting a voided receipt). Invoice mode (js/editor.js): required name,
+  phone warning, due date, notes, optional "Down payment today" (amount + method; blank or 0 = credit sale).
+  `#/invoice/<id>` (views/invoice.js): status badge, total / paid / balance (+ balance in USD), Record payment (amount
+  defaults to the balance; `calc.paymentProblem` puts each message under its field), payments with a per-payment
+  "Receipt" share panel, Undo last payment, Share PDF, Edit, Void ("$X was received on this invoice. Voiding won't
+  refund it."). `#/invoice/<id>/edit` (views/invoice-edit.js): the full editor while unpaid, else due date / notes / phone.
+- **PDFs:** the invoice is titled INVOICE (due date, Amount paid, large Balance due, the payments, PAYMENT INSTRUCTIONS
+  from the `paymentInstructions` setting when filled in, notes; PAID watermark in green, VOID in red).
+  `pdf.paymentBlob(inv, ref)` is the one-page "PAYMENT RECEIVED" (`calc.paymentFigures`: the figures as they stood at
+  that payment). WhatsApp: `receipt.summaryText` (invoice: paid, balance due, due date) and `receipt.paymentText`.
+- Until Step 3, History lists invoices among the receipts ("Invoice · <status>", opening `#/invoice/<id>`); until
+  Step 4, the Daily summary shows them under an "Other" payment line. `tests/browser/invoice-ui.e2e.js` covers Step 2.
 
 ## Quotes
 
@@ -407,7 +421,8 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   conversion + follow-ups. Seventh nav tab. Dev-only test page, fixture and seed tool (separate `resibobz-test` database).
   No data fields added.
 - **Invoices (in progress, branch `feature/invoices`, steps 1-5; see Invoices):** Step 1 done (rules, data, backup
-  format 3, tests). Next: create/record payments UI and PDF, invoice list, Payments due, quote → invoice.
+  format 3, tests). Step 2 done (New switch, invoice screen, payments, PDFs). Next: invoice list, Payments due,
+  quote → invoice.
 - Later phases are defined as we go. Do only the phase asked for.
 
 ## Hosting

@@ -28,7 +28,8 @@
   function onForm() {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
     return parts[0] === 'settings' || ((parts[0] === 'products' || parts[0] === 'customers') && parts.length > 1)
-      || (parts[0] === 'quote' && (parts[1] === 'new' || parts[2] === 'edit'));
+      || (parts[0] === 'quote' && (parts[1] === 'new' || parts[2] === 'edit'))
+      || (parts[0] === 'invoice' && parts[2] === 'edit');
   }
 
   function hasDraft() {

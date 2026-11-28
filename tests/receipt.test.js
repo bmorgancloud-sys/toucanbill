@@ -92,3 +92,27 @@ test('pdfFileName', () => {
   assert.equal(r.pdfFileName({ number: 'INV-0001' }), 'INV-0001.pdf');
   assert.equal(r.pdfFileName({ number: 'A/B 1' }), 'A_B_1.pdf');
 });
+
+test('summaryText for an invoice: paid, balance due and due date instead of "Paid by"', () => {
+  const now = new Date(2026, 10, 28, 9, 30);
+  const inv = { ...r.buildInvoice({ customer: { name: 'Test Customer A', phone: '+501 000-0001' },
+    lines: [{ description: 'Test Product F', qtyMilli: 1000, unitCents: 30000, zeroRated: true }],
+    dueDate: '2026-12-12', notes: 'Pay by transfer', downPayment: { amountCents: 10000, method: 'cash' } }, settings, now), number: 'INV-0042' };
+  const text = r.summaryText(inv);
+  assert.match(text, /^Corner Shop\nInvoice INV-0042 \(28 Nov 2026\)/);
+  assert.match(text, /Total: BZD \$300\.00\nPaid: \$100\.00\nBalance due: BZD \$200\.00\nDue date: 12 Dec 2026\n\nPay by transfer/);
+  assert.doesNotMatch(text, /Paid by/);
+  const paid = { ...inv, payments: [...inv.payments, { ref: 'INV-0042-P2', date: '2026-11-28', amountCents: 20000, method: 'transfer', note: '' }] };
+  assert.match(r.summaryText(paid), /Balance due: \$0\.00 \(paid in full\)/);
+  assert.doesNotMatch(r.summaryText(paid), /Due date/);
+});
+
+test('paymentText: one payment, the figures as they stood then, no items', () => {
+  const inv = { number: 'INV-0042', totalCents: 30000, business: settings.business, voided: false };
+  const f = { payment: { ref: 'INV-0042-P2', date: '2026-11-28', amountCents: 15000, method: 'transfer' }, number: 2, paidToDateCents: 25000, balanceAfterCents: 5000 };
+  assert.equal(r.paymentText(inv, f), [
+    'Corner Shop', 'Payment received INV-0042-P2 (28 Nov 2026)', 'For invoice INV-0042', '',
+    'Amount paid: BZD $150.00 (Transfer)', 'Total paid to date: $250.00 of $300.00', 'Balance remaining: $50.00', 'GST TIN: 000123456',
+  ].join('\n'));
+  assert.match(r.paymentText(inv, { ...f, balanceAfterCents: 0 }), /Balance remaining: \$0\.00 \(paid in full\)/);
+});

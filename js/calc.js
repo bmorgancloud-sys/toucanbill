@@ -54,6 +54,19 @@
     return Math.max(0, r.totalCents - amountPaid(r));
   }
 
+  /** Status ids and labels, in the order they are checked. */
+  const STATUSES = [
+    { id: 'void', label: 'Void' },
+    { id: 'paid', label: 'Paid' },
+    { id: 'overdue', label: 'Overdue' },
+    { id: 'partial', label: 'Part paid' },
+    { id: 'unpaid', label: 'Unpaid' },
+  ];
+  function statusLabel(id) {
+    const s = STATUSES.find((x) => x.id === id);
+    return s ? s.label : id;
+  }
+
   /** 'void' | 'paid' | 'overdue' | 'partial' | 'unpaid' at `now`. An invoice due today is not overdue yet. */
   function status(r, now = new Date()) {
     if (r.voided) return 'void';
@@ -80,22 +93,45 @@
    * payment = { amountCents, method, date } with date a local "YYYY-MM-DD". It must be more than $0.00 and no more
    * than the balance (for a down payment: the total), by cash, card or transfer, dated from the invoice date to today.
    */
-  function validatePayment(inv, payment, now = new Date(), { downPayment = false } = {}) {
-    if (!isInvoice(inv)) return 'Receipts are paid in full. Only invoices take payments.';
-    if (inv.voided) return "This invoice is void, so it can't take payments.";
+  function validatePayment(inv, payment, now = new Date(), opts = {}) {
+    const problem = paymentProblem(inv, payment, now, opts);
+    return problem ? problem.message : null;
+  }
+
+  /**
+   * validatePayment's first problem as { field, message }, so a form can show it under the right input:
+   * field 'amount' | 'method' | 'date', or null when it's about the invoice itself (void, paid, a receipt).
+   */
+  function paymentProblem(inv, payment, now = new Date(), { downPayment = false } = {}) {
+    const bad = (field, message) => ({ field, message });
+    if (!isInvoice(inv)) return bad(null, 'Receipts are paid in full. Only invoices take payments.');
+    if (inv.voided) return bad(null, "This invoice is void, so it can't take payments.");
     const owed = balance(inv);
-    if (owed === 0) return 'This invoice is already paid.';
+    if (owed === 0) return bad(null, 'This invoice is already paid.');
     const p = payment || {};
-    if (!Number.isSafeInteger(p.amountCents) || p.amountCents <= 0) return 'Enter an amount more than $0.00.';
+    if (!Number.isSafeInteger(p.amountCents) || p.amountCents <= 0) return bad('amount', 'Enter an amount more than $0.00.');
     if (p.amountCents > owed) {
-      return downPayment ? "The down payment can't be more than the total of " + money.formatCents(owed) + '.'
-        : "That's more than the balance of " + money.formatCents(owed) + '.';
+      return bad('amount', downPayment ? "The down payment can't be more than the total of " + money.formatCents(owed) + '.'
+        : "That's more than the balance of " + money.formatCents(owed) + '.');
     }
-    if (!METHODS.includes(p.method)) return 'Choose how it was paid.';
-    if (!filter.parseDay(p.date)) return 'Enter the date it was paid.';
-    if (p.date < invoiceDay(inv)) return "The payment can't be dated before the invoice (" + receipt.formatDay(invoiceDay(inv)) + ').';
-    if (p.date > filter.dayString(now)) return "The payment can't be dated in the future.";
+    if (!METHODS.includes(p.method)) return bad('method', 'Choose how it was paid.');
+    if (!filter.parseDay(p.date)) return bad('date', 'Enter the date it was paid.');
+    if (p.date < invoiceDay(inv)) return bad('date', "The payment can't be dated before the invoice (" + receipt.formatDay(invoiceDay(inv)) + ').');
+    if (p.date > filter.dayString(now)) return bad('date', "The payment can't be dated in the future.");
     return null;
+  }
+
+  /**
+   * The figures for one payment's "Payment received" receipt, as they stood at that payment (so a reprint of
+   * P1 after P2 still shows P1's figures): { payment, number (1-based), paidToDateCents, balanceAfterCents }.
+   * null if the invoice has no payment with that reference (e.g. it was undone).
+   */
+  function paymentFigures(inv, ref) {
+    const payments = inv.payments || [];
+    const index = payments.findIndex((p) => p.ref === ref);
+    if (index < 0) return null;
+    const paidToDateCents = payments.slice(0, index + 1).reduce((sum, p) => sum + p.amountCents, 0);
+    return { payment: payments[index], number: index + 1, paidToDateCents, balanceAfterCents: Math.max(0, inv.totalCents - paidToDateCents) };
   }
 
   /**
@@ -140,6 +176,19 @@
     for (const p of inv.payments || []) seen(p.ref);
     for (const h of inv.history || []) if (h && h.payment) seen(h.payment.ref);
     return inv.number + '-P' + (n + 1);
+  }
+
+  /**
+   * An amount typed in a payment box -> { cents, error }: blank gives { cents: null, error: '' }; otherwise the
+   * cents, or a message for the field. (Whether it fits the balance is validatePayment's job.)
+   */
+  function parseAmount(text) {
+    const s = String(text == null ? '' : text).trim();
+    if (!s) return { cents: null, error: '' };
+    if (/^-/.test(s.replace(/[$\s]/g, ''))) return { cents: null, error: "The amount can't be negative." };
+    const cents = money.parseCents(s);
+    if (cents == null) return { cents: null, error: 'Enter an amount, e.g. 100.00' };
+    return { cents, error: '' };
   }
 
   /** Items, total and customer can change only while nothing has been paid, and never once void. */
@@ -276,9 +325,9 @@
   }
 
   const api = {
-    DUE_DAYS, kindOf, isInvoice, invoiceDay, defaultDueDate,
-    amountPaid, balance, status, daysOverdue,
-    validateDueDate, validatePayment, validateInvoice, nextPaymentRef, canEditLines, needsPhone,
+    DUE_DAYS, STATUSES, kindOf, isInvoice, invoiceDay, defaultDueDate,
+    amountPaid, balance, status, statusLabel, daysOverdue,
+    validateDueDate, validatePayment, paymentProblem, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,
     addPayment, removeLastPayment, editInvoice, customerBalances,
   };
 

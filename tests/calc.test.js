@@ -256,3 +256,35 @@ test('GST timing: an invoice is a sale on its date for its full total, paid or n
   const dec = summary.summarize(records, { from: new Date(2026, 11, 1), to: new Date(2027, 0, 1) });
   assert.equal(dec.count, 0, 'a payment in December is not a December sale');
 });
+
+test('statusLabel, and paymentProblem names the field to show the message under', () => {
+  assert.deepEqual(calc.STATUSES.map((s) => s.id), ['void', 'paid', 'overdue', 'partial', 'unpaid']);
+  assert.equal(calc.statusLabel('partial'), 'Part paid');
+  const inv = invoice();
+  assert.deepEqual(calc.paymentProblem(inv, pay(30001), NOW), { field: 'amount', message: "That's more than the balance of $300.00." });
+  assert.deepEqual(calc.paymentProblem(inv, pay(100, { method: 'x' }), NOW), { field: 'method', message: 'Choose how it was paid.' });
+  assert.deepEqual(calc.paymentProblem(inv, pay(100, { date: '2026-11-29' }), NOW), { field: 'date', message: "The payment can't be dated in the future." });
+  assert.deepEqual(calc.paymentProblem({ ...inv, voided: true }, pay(100), NOW), { field: null, message: "This invoice is void, so it can't take payments." });
+  assert.equal(calc.paymentProblem(inv, pay(100), NOW), null);
+});
+
+test('paymentFigures: what a payment receipt shows, as it stood at that payment', () => {
+  let inv = invoice({ totalCents: 30000, down: { amountCents: 10000, method: 'cash' } });
+  inv = calc.addPayment(inv, pay(15000, { method: 'transfer' }), NOW);
+  inv = calc.addPayment(inv, pay(5000, { method: 'card' }), NOW);
+  assert.deepEqual(calc.paymentFigures(inv, 'INV-0042-P1'), { payment: inv.payments[0], number: 1, paidToDateCents: 10000, balanceAfterCents: 20000 });
+  assert.deepEqual(calc.paymentFigures(inv, 'INV-0042-P2'), { payment: inv.payments[1], number: 2, paidToDateCents: 25000, balanceAfterCents: 5000 });
+  assert.equal(calc.paymentFigures(inv, 'INV-0042-P3').balanceAfterCents, 0);
+  assert.equal(calc.paymentFigures(calc.removeLastPayment(inv, NOW), 'INV-0042-P3'), null, 'an undone payment has no receipt');
+});
+
+test('parseAmount: blank is nothing, otherwise cents or a message for the field', () => {
+  assert.deepEqual(calc.parseAmount(''), { cents: null, error: '' });
+  assert.deepEqual(calc.parseAmount('  '), { cents: null, error: '' });
+  assert.deepEqual(calc.parseAmount('200'), { cents: 20000, error: '' });
+  assert.deepEqual(calc.parseAmount('$1,234.50'), { cents: 123450, error: '' });
+  assert.deepEqual(calc.parseAmount('0'), { cents: 0, error: '' });
+  assert.deepEqual(calc.parseAmount('-5'), { cents: null, error: "The amount can't be negative." });
+  assert.deepEqual(calc.parseAmount('abc'), { cents: null, error: 'Enter an amount, e.g. 100.00' });
+  assert.deepEqual(calc.parseAmount('1.234'), { cents: null, error: 'Enter an amount, e.g. 100.00' });
+});

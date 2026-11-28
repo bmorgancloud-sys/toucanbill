@@ -147,12 +147,13 @@
     };
   }
 
-  /** Plain-text summary for WhatsApp / share text. Works for receipts and quotes (type 'quote'). */
+  /** Plain-text summary for WhatsApp / share text. Works for receipts, quotes (type 'quote') and invoices (kind 'invoice'). */
   function summaryText(r) {
     const isQuote = r.type === 'quote';
+    const isInvoice = r.kind === 'invoice';
     const out = [];
     if (r.business && r.business.name) out.push(r.business.name);
-    out.push((isQuote ? 'Quotation ' : 'Receipt ') + r.number + ' (' + formatDate(r.date) + ')'
+    out.push((isQuote ? 'Quotation ' : isInvoice ? 'Invoice ' : 'Receipt ') + r.number + ' (' + formatDate(r.date) + ')'
       + (r.voided ? ' - VOID' : '') + (isQuote && r.cancelledAt ? ' - CANCELLED' : ''));
     out.push('');
     for (const l of r.lines) {
@@ -166,10 +167,36 @@
     if (isQuote) {
       if (r.validUntil) out.push('Valid until: ' + formatDay(r.validUntil));
       if (r.notes) out.push('', r.notes);
+    } else if (isInvoice) {
+      // Same sums as calc.amountPaid/balance (receipt.js loads before calc.js).
+      const paid = (r.payments || []).reduce((sum, p) => sum + p.amountCents, 0);
+      const due = Math.max(0, r.totalCents - paid);
+      out.push('Paid: ' + money.formatCents(paid));
+      out.push(due ? 'Balance due: BZD ' + money.formatCents(due) : 'Balance due: $0.00 (paid in full)');
+      if (due && r.dueDate) out.push('Due date: ' + formatDay(r.dueDate));
+      if (r.notes) out.push('', r.notes);
     } else {
       out.push('Paid by: ' + paymentLabel(r.paymentMethod));
     }
     if (r.business && r.business.gstTin) out.push('GST TIN: ' + r.business.gstTin);
+    return out.join('\n');
+  }
+
+  /**
+   * Plain-text "Payment received" for WhatsApp: one payment on invoice `inv`, with figures from calc.paymentFigures
+   * (as they stood at that payment). Not a sale: no items, no GST.
+   */
+  function paymentText(inv, f) {
+    const p = f.payment;
+    const out = [];
+    if (inv.business && inv.business.name) out.push(inv.business.name);
+    out.push('Payment received ' + p.ref + ' (' + formatDay(p.date) + ')');
+    out.push('For invoice ' + inv.number + (inv.voided ? ' (VOID)' : ''));
+    out.push('');
+    out.push('Amount paid: BZD ' + money.formatCents(p.amountCents) + ' (' + paymentLabel(p.method) + ')');
+    out.push('Total paid to date: ' + money.formatCents(f.paidToDateCents) + ' of ' + money.formatCents(inv.totalCents));
+    out.push('Balance remaining: ' + money.formatCents(f.balanceAfterCents) + (f.balanceAfterCents ? '' : ' (paid in full)'));
+    if (inv.business && inv.business.gstTin) out.push('GST TIN: ' + inv.business.gstTin);
     return out.join('\n');
   }
 
@@ -194,7 +221,7 @@
     return String(r.number).replace(/[^\w.-]+/g, '_') + '.pdf';
   }
 
-  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime, buildReceipt, buildInvoice, withTotals, summaryText, whatsappNumber, whatsappUrl, pdfFileName };
+  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime, buildReceipt, buildInvoice, withTotals, summaryText, paymentText, whatsappNumber, whatsappUrl, pdfFileName };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.receipt = api;
