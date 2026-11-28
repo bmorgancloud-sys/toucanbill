@@ -692,3 +692,7 @@ a.rank-name:hover { text-decoration: underline; }
 .payment-end { display: flex; align-items: center; gap: 10px; flex: none; }
 .payment-end .btn { min-height: var(--tap); }
 .payment-share { flex: 1 0 100%; display: grid; gap: 8px; }
+
+/* History: Receipts / Invoices switch (views/history.js, views/invoices.js) */
+.list-switch { margin-bottom: 12px; }
+.list-sub.list-overdue { color: var(--danger); font-weight: 600; }

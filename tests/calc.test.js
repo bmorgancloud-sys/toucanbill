@@ -288,3 +288,15 @@ test('parseAmount: blank is nothing, otherwise cents or a message for the field'
   assert.deepEqual(calc.parseAmount('abc'), { cents: null, error: 'Enter an amount, e.g. 100.00' });
   assert.deepEqual(calc.parseAmount('1.234'), { cents: null, error: 'Enter an amount, e.g. 100.00' });
 });
+
+test('the Invoices list filters: Unpaid includes part paid, overdue ones only under Overdue; owedSummary', () => {
+  assert.deepEqual(calc.LIST_FILTERS.map((f) => f.label), ['All', 'Unpaid', 'Overdue', 'Paid', 'Void']);
+  const unpaid = invoice({ id: 1, number: 'INV-0001', totalCents: 10000 });
+  const partial = calc.addPayment(invoice({ id: 2, number: 'INV-0002', totalCents: 10000 }), pay(4000), NOW);
+  const overdue = calc.addPayment(invoice({ id: 3, number: 'INV-0003', totalCents: 10000, date: at(1), due: '2026-11-20' }), pay(1000), NOW);
+  const paid = calc.addPayment(invoice({ id: 4, number: 'INV-0004', totalCents: 10000 }), pay(10000), NOW);
+  const voided = { ...invoice({ id: 5, number: 'INV-0005', totalCents: 10000 }), voided: true };
+  assert.deepEqual([unpaid, partial, overdue, paid, voided].map((r) => calc.listStatus(r, NOW)), ['unpaid', 'unpaid', 'overdue', 'paid', 'void']);
+  assert.deepEqual(calc.owedSummary([unpaid, partial, overdue, paid, voided], NOW), { count: 5, owedCents: 10000 + 6000 + 9000, overdueCents: 9000 });
+  assert.deepEqual(calc.owedSummary([], NOW), { count: 0, owedCents: 0, overdueCents: 0 });
+});

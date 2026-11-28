@@ -75,6 +75,37 @@
     return amountPaid(r) > 0 ? 'partial' : 'unpaid';
   }
 
+  /**
+   * The Invoices list filter chips (History > Invoices). "Unpaid" is nothing paid or part paid and not overdue yet;
+   * overdue invoices (part paid or not) are only under "Overdue".
+   */
+  const LIST_FILTERS = [
+    { id: 'all', label: 'All' },
+    { id: 'unpaid', label: 'Unpaid' },
+    { id: 'overdue', label: 'Overdue' },
+    { id: 'paid', label: 'Paid' },
+    { id: 'void', label: 'Void' },
+  ];
+
+  /** The list filter an invoice falls under: its status, with part paid counted as unpaid. */
+  function listStatus(r, now = new Date()) {
+    const s = status(r, now);
+    return s === 'partial' ? 'unpaid' : s;
+  }
+
+  /** What a list of invoices still owes: { count, owedCents, overdueCents }. Void invoices owe nothing. */
+  function owedSummary(list, now = new Date()) {
+    let owedCents = 0;
+    let overdueCents = 0;
+    for (const r of list || []) {
+      if (!isInvoice(r) || r.voided) continue;
+      const owed = balance(r);
+      owedCents += owed;
+      if (status(r, now) === 'overdue') overdueCents += owed;
+    }
+    return { count: (list || []).length, owedCents, overdueCents };
+  }
+
   /** Whole days past the due date of an overdue invoice (due yesterday = 1); 0 for anything not overdue. */
   function daysOverdue(r, now = new Date()) {
     if (status(r, now) !== 'overdue') return 0;
@@ -325,8 +356,8 @@
   }
 
   const api = {
-    DUE_DAYS, STATUSES, kindOf, isInvoice, invoiceDay, defaultDueDate,
-    amountPaid, balance, status, statusLabel, daysOverdue,
+    DUE_DAYS, STATUSES, LIST_FILTERS, kindOf, isInvoice, invoiceDay, defaultDueDate,
+    amountPaid, balance, status, statusLabel, listStatus, owedSummary, daysOverdue,
     validateDueDate, validatePayment, paymentProblem, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,
     addPayment, removeLastPayment, editInvoice, customerBalances,
   };

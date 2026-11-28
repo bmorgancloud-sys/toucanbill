@@ -141,6 +141,7 @@ for (const width of WIDTHS) {
       ['#/quote/new', 'Quote editor (new)'],
       ['#/summary/' + require('../../js/summary.js').dayOf(new Date()), 'Daily summary (demo data)'],
       ['#/summary/2020-01-01', 'Daily summary (empty)'],
+      ['#/invoices', 'Invoices list'],
       ['#/invoice/' + ids.invoice, 'Invoice (part paid, long names)'],
       ['#/invoice/' + ids.invoice + '/edit', 'Invoice edit (paid: due date, notes, phone)'],
       ['#/invoice/' + ids.openInvoice, 'Invoice (unpaid)'],
@@ -200,11 +201,19 @@ for (const width of WIDTHS) {
     assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, `date chips are equal width: ${widths}`);
     assert.ok(await evaluate(`!document.querySelector('.date-range').hidden`), 'Custom shows the From/To inputs');
 
-    // Every status button visible.
-    const buttons = await evaluate(`[...document.querySelectorAll('.segmented:not(.chips) label')].map((l) => l.getBoundingClientRect().right)`);
+    // Every status button visible, and both halves of the Receipts / Invoices switch.
+    const buttons = await evaluate(`[...document.querySelectorAll('.segmented:not(.chips):not(.list-switch) label')].map((l) => l.getBoundingClientRect().right)`);
     assert.equal(buttons.length, 3);
     for (const right of buttons) assert.ok(right <= width, `status button ends at ${right}px, past ${width}px`);
+    const halves = await evaluate(`[...document.querySelectorAll('.list-switch label')].map((l) => ({ text: l.textContent, right: l.getBoundingClientRect().right, h: l.getBoundingClientRect().height, cut: l.scrollWidth > l.clientWidth }))`);
+    assert.deepEqual(halves.map((x) => x.text), ['Receipts', 'Invoices']);
+    for (const x of halves) assert.ok(x.right <= width && x.h >= 48 && !x.cut, `switch "${x.text}" fits, 48px+ tall, not cut at ${width}px`);
     await evaluate(`document.getElementById('date-all').click(); true`);
+
+    // Invoices list: one status chip row, every label whole.
+    await visit('#/invoices');
+    const [irow] = await assertChipRows(width, 'Invoices', 1);
+    assert.deepEqual(irow.labels.map((l) => l.text), ['All', 'Unpaid', 'Overdue', 'Paid', 'Void']);
 
     // An invoice's payment receipt panel open (long references), then New in invoice mode, then back to Receipt.
     await visit('#/invoice/' + ids.invoice);

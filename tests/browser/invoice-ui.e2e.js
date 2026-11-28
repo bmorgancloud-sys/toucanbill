@@ -230,7 +230,7 @@ test('undo the last payment (confirmed, kept in the history), then void with the
   assert.deepEqual(await problems(), []);
 });
 
-test('edit: everything while unpaid; once paid only due date, notes and phone. History links invoices', async () => {
+test('edit: everything while unpaid; once paid only due date, notes and phone; an old receipt link opens the invoice', async () => {
   const id = await evaluate(`db.getAll('receipts').then((all) => all.find((r) => r.number === 'INV-0001').id)`);
   await go('#/invoice/' + id, `!!document.querySelector('.summary-head')`);
   await clickText('.form-actions a.btn', 'Edit invoice');
@@ -260,12 +260,76 @@ test('edit: everything while unpaid; once paid only due date, notes and phone. H
   await waitFor(`location.hash === '#/invoice/${id}' && /31 Dec 2099/.test(document.querySelector('.detail-due').textContent)`, 'saved', 10000);
   assert.equal(await evaluate(`db.get('receipts', ${id}).then((r) => r.customer.phone)`), '+501 000-0002');
 
-  // History lists invoices with their status and opens their screen; an old /receipt/ link goes there too.
-  await go('#/history', `document.querySelectorAll('#view .list-row').length >= 2`);
-  const rows = await evaluate(`[...document.querySelectorAll('#view .list-row')].map((a) => [a.getAttribute('href'), a.querySelector('.list-end .list-sub').textContent])`);
-  assert.ok(rows.some(([href, sub]) => href === '#/invoice/' + id && sub === 'Invoice · Part paid'), JSON.stringify(rows));
-  assert.ok(rows.some(([, sub]) => sub === 'Invoice · Void'));
+  // An old /receipt/ link to an invoice opens its screen (the invoice list is the next test).
   await evaluate(`location.hash = '#/receipt/${id}'; true`);
   await waitFor(`location.hash === '#/invoice/${id}' && !!document.querySelector('.summary-head')`, 'redirected to the invoice screen');
+  assert.deepEqual(await problems(), []);
+});
+
+test('History: Receipts / Invoices switch; the invoice list filters, searches and adds up what is owed', async () => {
+  // So far: INV-0001 (part paid: $10 of $450, due 2099) and INV-0002 (void). Add a receipt, an overdue invoice, a paid one.
+  const made = await evaluate(`(async () => {
+    const s = await db.getSettings();
+    const line = (cents) => [{ description: 'Test Product F', qtyMilli: 1000, unitCents: cents, zeroRated: true }];
+    const r = await db.saveNewDocument('receipt', receipt.buildReceipt({ customer: { name: 'Test Customer C', phone: '' }, paymentMethod: 'cash', lines: line(500) }, s));
+    const past = new Date(); past.setDate(past.getDate() - 30);
+    const due = new Date(); due.setDate(due.getDate() - 10);
+    const late = await db.saveNewDocument('receipt', receipt.buildInvoice({ customer: { name: 'Test Company Ltd', phone: '+501 000-0010' }, lines: line(12000),
+      dueDate: filter.dayString(due), notes: '', downPayment: { amountCents: 2000, method: 'card' } }, s, past));
+    const paid = await db.saveNewDocument('receipt', receipt.buildInvoice({ customer: { name: 'Test Customer D', phone: '' }, lines: line(7000),
+      dueDate: calc.defaultDueDate(new Date()), notes: '', downPayment: { amountCents: 7000, method: 'cash' } }, s));
+    return { receipt: r.number, late: late.id, paid: paid.number };
+  })()`);
+  const numbers = () => evaluate(`[...document.querySelectorAll('#view .list-row .list-title-text')].map((e) => e.textContent)`);
+
+  // Receipts side: receipts only, with the switch on Receipts (from another screen, so History renders fresh).
+  await go('#/new', `!!document.getElementById('kind-invoice')`);
+  await go('#/history', `!!document.querySelector('.list-switch') && document.querySelectorAll('#view .list-row').length === 1`);
+  assert.deepEqual(await numbers(), [made.receipt]);
+  assert.equal(await evaluate(`document.getElementById('list-receipts').checked`), true);
+
+  // Invoices side: every invoice, newest first, the History tab still highlighted.
+  await evaluate(`document.querySelector('label[for="list-invoices"]').click(); true`);
+  await waitFor(`location.hash === '#/invoices' && document.querySelectorAll('#view .list-row').length === 4`, 'invoice list');
+  assert.equal(await evaluate('document.title'), 'Invoices · Toucan Bill');
+  assert.equal(await evaluate(`document.querySelector('.bottom-nav a.active').dataset.route`), 'history');
+  assert.deepEqual(await numbers(), ['INV-0005', 'INV-0002', 'INV-0001', 'INV-0004']);
+  assert.equal(await text('.list-summary'), '4 invoices · $540.00 owed ($100.00 overdue)');
+  const rows = await evaluate(`[...document.querySelectorAll('#view .list-row')].map((a) => ({ text: a.textContent, cls: a.className }))`);
+  assert.match(rows[2].text, /^INV-0001Part paidTest Customer A.*\$440\.00 owedof \$450\.00$/);
+  assert.match(rows[3].text, /^INV-0004OverdueTest Company Ltd.*10 days overdue\$100\.00 owedof \$120\.00$/);
+  assert.match(rows[1].text, /^INV-0002VOID/);
+  assert.match(rows[1].cls, /is-void/);
+  assert.match(rows[0].text, /^INV-0005Paid.*\$0\.00 owedof \$70\.00$/);
+
+  // The status chips: Unpaid includes part paid (not overdue), and each other filter.
+  for (const [id, expected] of [['unpaid', ['INV-0001']], ['overdue', ['INV-0004']], ['paid', ['INV-0005']], ['void', ['INV-0002']],
+    ['all', ['INV-0005', 'INV-0002', 'INV-0001', 'INV-0004']]]) {
+    await evaluate(`document.getElementById('istatus-${id}').click(); true`);
+    await waitFor(`document.querySelectorAll('#view .list-row').length === ${expected.length}`, id);
+    assert.deepEqual(await numbers(), expected, id);
+  }
+  await evaluate(`document.getElementById('istatus-unpaid').click(); true`);
+  await waitFor(`document.querySelectorAll('#view .list-row').length === 1`, 'unpaid');
+  assert.equal(await text('.list-summary'), '1 invoice · $440.00 owed');
+
+  // Search works as for receipts: name, number digits, amount.
+  await evaluate(`document.getElementById('istatus-all').click(); true`);
+  for (const [query, expected] of [['company', ['INV-0004']], ['0005', ['INV-0005']], ['450', ['INV-0001']], ['', ['INV-0005', 'INV-0002', 'INV-0001', 'INV-0004']]]) {
+    await evaluate(`(() => { const s = document.querySelector('input[type=search]'); s.value = ${JSON.stringify(query)}; s.dispatchEvent(new Event('search')); return true; })()`);
+    await waitFor(`document.querySelectorAll('#view .list-row').length === ${expected.length}`, 'search ' + query);
+    assert.deepEqual(await numbers(), expected, 'search ' + JSON.stringify(query));
+  }
+
+  // A row opens the invoice; the filters are kept when coming back.
+  await evaluate(`document.getElementById('istatus-overdue').click(); true`);
+  await evaluate(`document.querySelector('#view .list-row').click(); true`);
+  await waitFor(`location.hash === '#/invoice/${made.late}' && /Overdue/.test(document.querySelector('.summary-head').textContent)`, 'overdue invoice');
+  await go('#/invoices', `document.querySelectorAll('#view .list-row').length === 1`);
+  assert.equal(await evaluate(`document.getElementById('istatus-overdue').checked`), true);
+  await evaluate(`document.getElementById('istatus-all').click(); true`);
+  // "+ New invoice" opens New on Invoice.
+  await evaluate(`document.querySelector('a.list-new').click(); true`);
+  await waitFor(`location.hash === '#/new' && document.getElementById('kind-invoice').checked`, 'New on Invoice');
   assert.deepEqual(await problems(), []);
 });
