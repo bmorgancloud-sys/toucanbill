@@ -140,7 +140,7 @@
     const date = h('input', { type: 'date', value: today, min: calc.invoiceDay(inv), max: today });
     const note = h('input', { type: 'text', maxlength: 200, autocomplete: 'off', placeholder: 'Optional' });
     const formErr = h('p', { class: 'field-error', hidden: true, role: 'alert' });
-    const save = h('button', { type: 'submit', class: 'btn btn-block' }, 'Save payment');
+    const save = h('button', { type: 'submit', class: 'btn btn-block btn-invoice' }, 'Save payment');
     amount.addEventListener('input', () => setError(amount, ''));
     date.addEventListener('input', () => setError(date, ''));
     date.addEventListener('change', () => setError(date, ''));

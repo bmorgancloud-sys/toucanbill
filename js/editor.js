@@ -353,7 +353,7 @@
     }
 
     // ---- Save ----
-    const saveBtn = h('button', { type: 'submit', class: 'btn' }, saveLabel);
+    const saveBtn = h('button', { type: 'submit', class: isInvoice ? 'btn btn-invoice' : 'btn' }, saveLabel);
 
     async function onSubmit(e) {
       e.preventDefault();

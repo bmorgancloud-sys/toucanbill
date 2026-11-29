@@ -84,6 +84,43 @@ test.after(async () => {
   if (page) await page.close();
 });
 
+test('Step 1 colours: Invoice side pale red until picked, then solid red; Save invoice red, Save receipt blue', async () => {
+  await go('#/new', `!!document.getElementById('kind-invoice')`);
+  const look = () => evaluate(`(() => {
+    const css = (el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, color: s.color, border: s.borderTopColor }; };
+    const save = document.querySelector('form.form button[type=submit]');
+    return { receipt: css(document.querySelector('label[for="kind-receipt"]')), invoice: css(document.querySelector('label[for="kind-invoice"]')),
+      save: { ...css(save), text: save.textContent.trim() }, header: css(document.querySelector('.app-header')) };
+  })()`);
+  const BLUE = 'rgb(13, 93, 170)', RED = 'rgb(185, 66, 62)', TINT = 'rgb(253, 236, 236)', SOFT = 'rgb(217, 83, 79)', WHITE = 'rgb(255, 255, 255)';
+  let s = await look();
+  assert.equal(s.receipt.bg, BLUE, 'Receipt picked: solid blue as before');
+  assert.equal(s.receipt.color, WHITE);
+  assert.deepEqual(s.invoice, { bg: TINT, color: RED, border: SOFT }, 'Invoice unpicked: pale red, red border and text');
+  assert.deepEqual(s.save, { bg: BLUE, color: WHITE, border: s.save.border, text: 'Save receipt' });
+  await evaluate(`document.querySelector('label[for="kind-invoice"]').click(); true`);
+  await waitFor(`!!document.querySelector('.down-payment')`, 'invoice mode');
+  s = await look();
+  assert.equal(s.invoice.bg, RED, 'Invoice picked: solid red');
+  assert.equal(s.invoice.color, WHITE);
+  assert.notEqual(s.receipt.bg, BLUE, 'Receipt unpicked is no longer blue');
+  assert.equal(s.save.bg, RED, 'Save invoice is red');
+  assert.equal(s.save.color, WHITE);
+  assert.equal(s.save.text, 'Save invoice');
+  assert.equal(s.header.bg, BLUE, 'the header stays blue');
+  // Keyboard focus on the Invoice switch draws a dark 3px outline (the save button already has one, .btn:focus-visible).
+  const rule = await evaluate(`[...document.styleSheets].flatMap((sh) => [...sh.cssRules]).map((r) => r.cssText)
+    .find((t) => t.includes('input:focus-visible + label.kind-invoice')) || ''`);
+  assert.match(rule, /outline: 3px solid/);
+  await evaluate(`document.querySelector('label[for="kind-receipt"]').click(); true`);
+  await waitFor(`!document.querySelector('.down-payment')`, 'receipt mode');
+  s = await look();
+  assert.equal(s.save.bg, BLUE, 'back to Receipt: blue again');
+  assert.equal(s.save.text, 'Save receipt');
+  assert.equal(s.invoice.bg, TINT);
+  assert.deepEqual(await problems(), []);
+});
+
 test('New tab: the Invoice switch, required name, phone warning, due date and down payment checks', async () => {
   assert.equal(await evaluate('document.title'), 'New receipt · Toucan Bill');
   assert.ok(await evaluate(`!!document.getElementById('pay-cash')`), 'receipt mode has the payment method');
@@ -147,6 +184,7 @@ test('the manual checks: credit invoice, $100 deposit on $300, pay $200 more -> 
   assert.match(await text('.summary-head'), /INV-0001\s*Unpaid/);
   assert.match(await text('.totals'), /Total \(BZD\)\$300\.00.*Paid\$0\.00Balance due\$300\.00Balance due \(USD at 2:1\)US\$150\.00/);
   assert.equal(await evaluate(`[...document.querySelectorAll('#record-payment .field label')][0].control.value`), '300.00', 'amount defaults to the balance');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#record-payment button[type=submit]')).backgroundColor`), 'rgb(185, 66, 62)', 'Save payment is invoice red');
   assert.match(await text('#payments'), /No payments yet/);
   assert.match(await text('.notice-ok'), /Saved INV-0001/);
 

@@ -7,6 +7,13 @@
   --header-ink: #ffffff;
   --chip-on: #0D5DAA;
   --chip-on-ink: #ffffff;
+  /* Invoice red: invoice elements only (New switch, Save invoice, Save payment). Header and nav stay blue.
+     White text sits on --invoice-dark (5.4:1), not --invoice (4.0:1, too light for 16px text);
+     text on the pale --invoice-tint is --invoice-dark too (4.7:1). --invoice is for borders. */
+  --invoice: #D9534F;
+  --invoice-dark: #B9423E;
+  --invoice-tint: #FDECEC;
+  --invoice-pressed: #9C3733;
   --badge-ink: #111111;
   /* Accents: charts and badges only, always with near-black text (--badge-ink). */
   --accent-green: #6DBE45;
@@ -744,6 +751,14 @@ a.rank-name:hover { text-decoration: underline; }
 .doc-switch { margin-bottom: 12px; }
 .doc-switch label { flex-direction: column; gap: 0; min-height: 56px; line-height: 1.2; white-space: normal; text-align: center; }
 .doc-switch label small { font-weight: 400; font-size: 0.8125rem; }
+/* Invoice side: pale red until picked, then solid red (as Receipt goes solid blue). */
+.doc-switch label.kind-invoice { background: var(--invoice-tint); border-color: var(--invoice); color: var(--invoice-dark); }
+.doc-switch input:checked + label.kind-invoice { background: var(--invoice-dark); border-color: var(--invoice-dark); color: #fff; }
+.doc-switch input:checked + label.kind-invoice:active { background: var(--invoice-pressed); border-color: var(--invoice-pressed); }
+.doc-switch input:focus-visible + label.kind-invoice { outline: 3px solid var(--text); outline-offset: 2px; }
+/* Save invoice / Save payment: red in invoice mode, blue again for receipts. */
+.btn-invoice { background: var(--invoice-dark); color: #fff; }
+.btn-invoice:hover, .btn-invoice:active { background: var(--invoice-pressed); }
 .down-payment h3 { margin: 20px 0 2px; font-size: 0.9375rem; }
 .down-payment > .field-hint { margin: 0 0 12px; }
 .down-payment .segmented, #record-payment .segmented { margin-bottom: 16px; }
