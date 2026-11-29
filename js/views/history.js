@@ -32,7 +32,8 @@
         h('span', { class: 'list-main' },
           h('span', { class: 'list-title' }, h('span', { class: 'list-title-text' }, r.number), r.voided ? h('span', { class: 'badge badge-void' }, 'VOID') : null),
           h('span', { class: 'list-sub' }, r.customer.name || 'Walk-in'),
-          h('span', { class: 'list-sub' }, receipt.formatDateTime(r.date))),
+          h('span', { class: 'list-sub' }, receipt.saleDateText(r)),
+          receipt.isBackdated(r) ? h('span', { class: 'list-sub list-entered' }, receipt.enteredText(r)) : null),
         h('span', { class: 'list-end' },
           h('span', { class: 'list-amount' }, money.formatCents(r.totalCents)),
           h('span', { class: 'list-sub' }, receipt.paymentLabel(r.paymentMethod)))));

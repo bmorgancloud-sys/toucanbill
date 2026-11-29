@@ -113,6 +113,21 @@
     return localDay(c) !== localDay(d);
   }
 
+  /** The sale date for app screens: date and time, or the date only when back-dated (its noon time is not real). */
+  function saleDateText(r) {
+    return isBackdated(r) ? formatDate(r.date) : formatDateTime(r.date);
+  }
+
+  /**
+   * "Entered 29 Nov" (long: "Entered 29 Nov 2026, 3:45 pm") for a back-dated record, else ''. App screens only:
+   * PDFs and WhatsApp texts show the sale date alone.
+   */
+  function enteredText(r, { long = false } = {}) {
+    if (!isBackdated(r)) return '';
+    return 'Entered ' + (long ? formatDateTime(r.createdAt)
+      : new Date(r.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+  }
+
   /** Sale day `day` is in an earlier calendar month than today (local). */
   function inEarlierMonth(day, now = new Date()) {
     return !!parseLocalDay(day) && day.slice(0, 7) < localDay(now).slice(0, 7);
@@ -310,7 +325,7 @@
   }
 
   const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime,
-    MAX_BACKDATE_DAYS, localDay, parseLocalDay, saleDayLimits, saleDayError, saleDateIso, isBackdated, inEarlierMonth, monthName,
+    MAX_BACKDATE_DAYS, localDay, parseLocalDay, saleDayLimits, saleDayError, saleDateIso, isBackdated, saleDateText, enteredText, inEarlierMonth, monthName,
     buildReceipt, buildInvoice, withTotals, showsGst, gstUsed, summaryText, paymentText, whatsappNumber, whatsappUrl, pdfFileName };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

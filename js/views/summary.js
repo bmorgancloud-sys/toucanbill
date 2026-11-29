@@ -81,7 +81,8 @@
             h('span', { class: 'list-sub' }, (r.customer && r.customer.name) || 'Walk-in')),
           h('span', { class: 'list-end' },
             h('span', { class: 'list-amount' }, fmt(r.totalCents)),
-            h('span', { class: 'list-sub' }, time(r.date) + ' · ' + how))));
+            // A back-dated sale has no real time of day (stored at noon): say so instead.
+            h('span', { class: 'list-sub' }, (receipt.isBackdated(r) ? 'Back-dated' : time(r.date)) + ' · ' + how))));
       })));
   }
 

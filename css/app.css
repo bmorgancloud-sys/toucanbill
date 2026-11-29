@@ -850,3 +850,7 @@ a.rank-name:hover { text-decoration: underline; }
   border: 1px solid #f0d98a; border-radius: var(--radius);
   background: #fff8e1; font-size: 0.9375rem;
 }
+
+/* Back-dated records: "Entered 29 Nov" on list rows, "Entered 29 Nov 2026, 3:45 pm" on detail screens (app only) */
+.list-entered { font-style: italic; }
+.detail-entered { font-style: italic; }

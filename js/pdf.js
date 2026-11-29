@@ -536,7 +536,7 @@
       y = gridTable(doc, y, ['Number', 'Time', 'Customer', 'Payment', 'Subtotal', 'GST', 'Total'],
         s.receipts.map((r) => [
           r.number,
-          time(r.date),
+          receipt.isBackdated(r) ? '-' : time(r.date),   // back-dated: no real time of day (stored at noon)
           (r.customer && r.customer.name) || 'Walk-in',
           calc.isInvoice(r) ? 'Invoice' : receipt.paymentLabel(r.paymentMethod),
           fmt(r.subtotalCents), fmt(r.gstCents), fmt(r.totalCents),

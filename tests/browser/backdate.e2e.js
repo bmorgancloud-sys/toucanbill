@@ -275,3 +275,86 @@ test('a due date changed by hand stays put when the sale date changes', async ()
   assert.equal(await evaluate(`[...document.querySelectorAll('.field label')].find((l) => l.textContent.trim() === 'Due date').control.value`), handDue);
   await evaluate(`document.querySelector('.date-reset').click(); document.getElementById('kind-receipt').click(); true`);
 });
+
+// ---- Step 3: where back-dated records land ----
+test('History, detail, Daily summary, numbering and PDF: a back-dated receipt lands on its sale date', async () => {
+  // An "old" receipt saved the way every receipt was before back-dating (createdAt === date), 8 days ago.
+  const oldId = await evaluate(`(async () => {
+    const t = new Date(); const when = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 8, 10, 15);
+    const rec = receipt.buildReceipt({ customer: { name: 'Test Customer Old', phone: '' }, paymentMethod: 'card',
+      lines: [{ description: 'Test Product Old', qtyMilli: 1000, unitCents: 700, zeroRated: false }] }, await db.getSettings(), when);
+    return (await db.saveNewDocument('receipt', rec)).id;
+  })()`);
+  const oldBefore = await evaluate(`db.get('receipts', ${oldId})`);
+  const countBefore = await evaluate(`db.getAll('receipts').then((a) => a.length)`);
+  const lastNumber = await evaluate(`db.getAll('receipts').then((a) => a.map((r) => r.number).sort().pop())`);
+
+  const day = await dayAgo(6);
+  await openNew();
+  await pickDay(day);
+  await setField('Name', 'Test Customer Six');
+  await fillAndSave('Test Product Six', '12', 'Save receipt');
+  await waitFor(`/^#\\/receipt\\/\\d+/.test(location.hash) && !!document.querySelector('.totals')`, 'receipt screen', 10000);
+  const rec =await evaluate(`db.getAll('receipts').then((a) => a.find((r) => r.customer.name === 'Test Customer Six'))`);
+  // Numbering: the next number, nothing renumbered.
+  assert.equal(await evaluate(`db.getAll('receipts').then((a) => a.length)`), countBefore + 1);
+  assert.equal(rec.number, lastNumber.replace(/\d+$/, (n) => String(Number(n) + 1).padStart(n.length, '0')));
+  const today = await evaluate(`new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })`);
+
+  // Detail screen: sale date (no made-up time) and the Entered line.
+  const detail = await evaluate(`({ head: document.querySelector('.summary-head span').textContent,
+    entered: (document.querySelector('.detail-entered') || {}).textContent || '' })`);
+  assert.equal(detail.head, await evaluate(`receipt.formatDate(${JSON.stringify(rec.date)})`));
+  assert.match(detail.entered, new RegExp('^Entered ' + today + ' \\d{4}, \\d{1,2}:\\d{2} [ap]m$'));
+
+  // History: in sale-date order, so it sits among that day's sales; the row has "Entered <today>"; the old one has none.
+  await evaluate(`location.hash = '#/history'; true`);
+  await waitFor(`location.hash === '#/history' && document.querySelectorAll('.list-row').length > 2`, 'History');
+  const rows = await evaluate(`[...document.querySelectorAll('.list-row')].map((a) => ({ href: a.getAttribute('href'),
+    entered: (a.querySelector('.list-entered') || {}).textContent || '' }))`);
+  const expected = await evaluate(`db.getAll('receipts').then((a) => a.filter((r) => r.kind !== 'invoice')
+    .sort((x, y) => (new Date(y.date) - new Date(x.date)) || (y.id - x.id)).map((r) => '#/receipt/' + r.id))`);
+  assert.deepEqual(rows.map((x) => x.href), expected, 'sorted by sale date');
+  assert.equal(rows.find((x) => x.href === '#/receipt/' + rec.id).entered, 'Entered ' + today);
+  assert.equal(rows.find((x) => x.href === '#/receipt/' + oldId).entered, '', 'old receipt: no note');
+  const i6 = expected.indexOf('#/receipt/' + rec.id);
+  const i8 = expected.indexOf('#/receipt/' + oldId);
+  assert.ok(i6 < i8, '6 days ago comes before (newer than) 8 days ago');
+
+  // Old receipt's detail: no Entered line, and nothing stored changed.
+  await evaluate(`location.hash = '#/receipt/${oldId}'; true`);
+  await waitFor(`!!document.querySelector('.totals')`, 'old receipt');
+  assert.equal(await evaluate(`!!document.querySelector('.detail-entered')`), false);
+  assert.deepEqual(await evaluate(`db.get('receipts', ${oldId})`), oldBefore);
+
+  // Daily summary: on the sale date's summary (row says Back-dated), not today's.
+  await evaluate(`location.hash = '#/summary/${day}'; true`);
+  await waitFor(`location.hash === '#/summary/${day}' && !!document.querySelector('#view h2')`, 'summary of the sale date');
+  await page.sleep(200);
+  const onDay = await evaluate(`[...document.querySelectorAll('.list-row')].find((a) => a.getAttribute('href') === '#/receipt/${rec.id}')`
+    + `?.querySelector('.list-end .list-sub').textContent || ''`);
+  assert.equal(onDay, 'Back-dated · Cash');
+  const today0 = await dayAgo(0);
+  await evaluate(`location.hash = '#/summary/${today0}'; true`);
+  // Today may have no sales in this test ("No receipts on this date", no headings): either way it is rendered.
+  await waitFor(`location.hash === '#/summary/${today0}' && document.querySelector('#view input[type=date]')?.value === '${today0}'
+    && (!!document.querySelector('#view h2') || /No receipts on this date/.test(document.querySelector('#view').innerText))`, "today's summary");
+  await page.sleep(200);
+  assert.equal(await evaluate(`!!document.querySelector('a[href="#/receipt/${rec.id}"]')`), false, "not on today's summary");
+  // The day's figures, as the summary maths sees them.
+  assert.ok(await evaluate(`db.getAll('receipts').then((a) => summary.daily(a, '${day}').receipts.some((r) => r.id === ${rec.id}))`));
+  assert.ok(!(await evaluate(`db.getAll('receipts').then((a) => summary.daily(a, '${today0}').receipts.some((r) => r.id === ${rec.id}))`)));
+  // GST month: the sale's month.
+  assert.ok(await evaluate(`db.getAll('receipts').then((a) => stats.gstSummary(a, '${day.slice(0, 7)}').rows.some((x) => x.number === '${rec.number}' && x.date === '${day}'))`));
+
+  // PDF: the sale date only, no entered date and no back-dated mark.
+  const text = await evaluate(`pdf.documentBlob(${JSON.stringify(rec)}).then((b) => b.text())`);
+  const saleText = await evaluate(`receipt.formatDate(${JSON.stringify(rec.date)})`);
+  const todayLong = await evaluate(`receipt.formatDate(new Date().toISOString())`);
+  assert.ok(text.includes('(' + saleText + ')'), 'sale date on the PDF');
+  assert.ok(!text.includes(todayLong), 'no entered date on the PDF');
+  assert.doesNotMatch(text, /Entered|Back-dated/);
+  // The Daily Summary PDF: "-" in the time column, not a made-up 12:00 pm.
+  const sumText = await evaluate(`db.getAll('receipts').then((a) => pdf.summaryBlob(summary.daily(a, '${day}'))).then((b) => b.text())`);
+  assert.doesNotMatch(sumText, /12:00 pm/);
+});

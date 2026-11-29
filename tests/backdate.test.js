@@ -139,3 +139,72 @@ test('Record payment: today by default, back-dated up to 60 days, never before t
   const withOld = { ...old, payments: [{ ref: 'INV-0001-P1', date: '2026-07-15', amountCents: 100, method: 'cash', note: '', at: 'x' }], number: 'INV-0001' };
   assert.equal(calc.validateInvoice(withOld), null);
 });
+
+// ---- Step 3: where back-dated records land ----
+const summary = require('../js/summary.js');
+const stats = require('../js/stats.js');
+const backup = require('../js/backup.js');
+
+/** A today receipt and one back-dated to 31 Oct (entered today, 29 Nov), as db.saveNewDocument would number them. */
+function twoSales() {
+  const today = { ...r.buildReceipt(input(), settings, NOW), id: 1, number: 'INV-0001' };
+  const back = { ...r.buildReceipt(input({ saleDay: '2026-10-31',
+    lines: [{ description: 'Rice', qtyMilli: 1000, unitCents: 1000, zeroRated: false }] }), settings, NOW), id: 2, number: 'INV-0002' };
+  return { today, back };
+}
+
+test('Daily summary: a back-dated sale counts on its sale date, not on the day it was entered', () => {
+  const { today, back } = twoSales();
+  const all = [today, back];
+  const nov29 = summary.daily(all, '2026-11-29');
+  assert.equal(nov29.count, 1);
+  assert.deepEqual(nov29.receipts.map((x) => x.number), ['INV-0001']);
+  const oct31 = summary.daily(all, '2026-10-31');
+  assert.equal(oct31.count, 1);
+  assert.equal(oct31.totalCents, back.totalCents);
+  assert.equal(oct31.gstCents, 125);
+});
+
+test("GST summary: a back-dated sale is in its sale month's total, not this month's", () => {
+  const { today, back } = twoSales();
+  const oct = stats.gstSummary([today, back], '2026-10');
+  const nov = stats.gstSummary([today, back], '2026-11');
+  assert.deepEqual(oct.rows.map((x) => [x.number, x.date]), [['INV-0002', '2026-10-31']]);
+  assert.equal(oct.gstCents, 125);
+  assert.deepEqual(nov.rows.map((x) => x.number), ['INV-0001']);
+  assert.equal(nov.gstCents, today.gstCents);
+});
+
+test('display: date only + "Entered 29 Nov" for a back-dated record; old and today records unchanged', () => {
+  const { today, back } = twoSales();
+  assert.equal(r.saleDateText(back), r.formatDate(back.date));
+  assert.equal(r.enteredText(back), 'Entered 29 Nov');
+  assert.match(r.enteredText(back, { long: true }), /^Entered 29 Nov 2026, 3:45 pm$/);
+  assert.equal(r.saleDateText(today), r.formatDateTime(today.date));
+  assert.equal(r.enteredText(today), '');
+  const old = { date: '2026-03-02T15:00:00.000Z', createdAt: '2026-03-02T15:00:00.000Z' };
+  assert.equal(r.enteredText(old), '');
+  assert.equal(r.enteredText({ date: old.date }), '');
+});
+
+test('the WhatsApp text shows the sale date only', () => {
+  const { back } = twoSales();
+  const text = r.summaryText(back);
+  assert.match(text, /31 Oct 2026/);
+  assert.doesNotMatch(text, /Entered|Back-dated|29 Nov/);
+});
+
+test('backup round trip keeps createdAt; a backup without createdAt imports fine and reads as not back-dated', () => {
+  const { today, back } = twoSales();
+  const old = { id: 3, number: 'INV-0003', type: 'receipt', date: '2026-08-01T15:00:00.000Z', customer: { name: '' },
+    paymentMethod: 'cash', lines: [{ description: 'Old', qtyMilli: 1000, unitCents: 100, zeroRated: false, netCents: 100, gstCents: 13 }],
+    gstRateBp: 1250, subtotalCents: 100, taxableCents: 100, zeroRatedCents: 0, gstCents: 13, totalCents: 113, business: {}, footer: '' };
+  const dump = { settings: { business: { name: 'Test Store' }, gstRateBp: 1250, counter_receipt: 3, counter_quote: 0 },
+    products: [], customers: [], receipts: [today, back, old], quotes: [] };
+  const parsed = backup.parse(JSON.stringify(backup.build(dump, NOW)));
+  const byNum = Object.fromEntries(parsed.receipts.map((x) => [x.number, x]));
+  assert.deepEqual(byNum['INV-0002'], back, 'back-dated record unchanged, createdAt kept');
+  assert.equal(r.isBackdated(byNum['INV-0002']), true);
+  assert.deepEqual(byNum['INV-0003'], old, 'record without createdAt unchanged');
+  assert.equal(r.isBackdated(byNum['INV-0003']), false);
+});

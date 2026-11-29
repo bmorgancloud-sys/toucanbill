@@ -408,6 +408,12 @@ optional `input.saleDay` and throws on a bad one.
   on the sale date (`buildInvoice`; `at` is still when entered; heading "Down payment on <date>" when back-dated).
   Record payment: today by default, `calc.paymentDayLimits` = the later of the invoice date and today − 60 days, to
   today; `paymentProblem` refuses older dates for NEW payments only (`validateInvoice`, used on import, has no limit).
+- **Step 3, where it lands:** everything already reads `date` in local time, so History (sorted by sale date, one
+  list, no day headings), the Daily summary, Stats and the GST summary put a back-dated sale on its sale date; numbers
+  follow entry order; backups carry `createdAt` (no format change). App screens only: `receipt.saleDateText` (date
+  without the made-up noon time) and `receipt.enteredText` ("Entered 29 Nov" on History / Invoices / Quotes rows,
+  "Entered 29 Nov 2026, 3:45 pm" on detail screens); Daily summary rows say "Back-dated" and its PDF time column "-".
+  Receipt / invoice / quote PDFs and WhatsApp texts show the sale date only.
 
 ## Quotes
 
