@@ -1,28 +1,49 @@
 /*
- * update.js: service worker registration and the "Update available, tap to reload" prompt.
+ * update.js: service worker registration and the update popup.
  * Exposes global `appUpdate`. Called from app.js. Service workers need HTTPS or localhost.
  *
  * sw.js is cache-first. After a deploy, the new worker installs in the background and then
- * WAITS (it doesn't take over by itself). This page shows a prompt; tapping it tells the waiting
- * worker to activate (SKIP_WAITING) and reloads once it controls the page. If something unsaved
- * is on screen (the New Receipt draft, Settings, a product/customer edit form, the quote editor),
- * the tap asks first. A waiting worker also activates on its own once every tab of the app is closed.
+ * WAITS (it doesn't take over by itself). This page then shows:
+ *  - a popup: the toucan hopping in, "Fresh from the nest!", Update now / Later. It opens by itself once per page
+ *    load, and only at a calm moment: never over unsaved typing (the New draft, Settings, a product/customer edit
+ *    form, the quote or invoice editor), another dialog, or a just-saved receipt (#/…/saved, about to be shared).
+ *    Otherwise it opens at the next navigation that is calm. Settings > "Check for updates" opens it straight away.
+ *  - a white "Update" chip in the header, which stays until the update is done. "Later" (or a tap outside, or Back)
+ *    closes the popup and keeps the chip; tapping the chip opens the popup again.
+ * "Update now" tells the waiting worker to activate (SKIP_WAITING) and reloads once it controls the page. If something
+ * unsaved is on screen it asks first. After the reload a toast says the update is done. A waiting worker also
+ * activates on its own once every tab of the app is closed.
  *
  * Other open tabs: when one tab accepts the update, the rest see `controllerchange` and reload
  * only when it's safe: straight away if nothing unsaved is on screen, otherwise at the next
- * navigation once the New Receipt draft is empty (reloadIfReady, called by the router).
- * The very first install (no previous controller) shows no prompt and doesn't reload.
+ * navigation once the New Receipt draft is empty (onNavigate, called by the router).
+ * The very first install (no previous controller) shows nothing and doesn't reload.
  *
  * Checks: on load, whenever the app comes back to the foreground (iOS resumes installed apps
  * without reloading), every 30 minutes while visible, and from Settings > "Check for updates".
+ *
+ * Preview: opening the app with ?update-preview (or calling appUpdate.preview()) shows the popup and the chip with
+ * no update, to look at them on a phone; "Update now" then only says it was a preview.
  */
 (function () {
   'use strict';
 
+  const { h } = ui;
+  const CHECK_EVERY_MS = 30 * 60 * 1000;
+  // sessionStorage: when "Update now" was tapped, so the reloaded (new) page can say the update is done.
+  const UPDATED_KEY = 'resibobz.justUpdated';
+  const UPDATED_WITHIN_MS = 2 * 60 * 1000;
+  const BIRD = 'icons/favicon.svg';   // the toucan app icon (precached)
+
   let updateReady = false;   // a new worker controls this page, which still runs the old code
-  let accepted = false;      // the user tapped the prompt in this tab
+  let accepted = false;      // the user tapped "Update now" in this tab
   let reloading = false;
-  let bar = null;
+  let waiting = null;        // the worker to activate (null in a preview)
+  let isPreview = false;
+  let offered = false;       // the popup has opened by itself in this page load
+  let pop = null;            // the popup <dialog>
+  let updateBtn = null;
+  let chip = null;           // the header button
 
   /** Routes that are forms: a reload there could lose typing. */
   function onForm() {
@@ -37,46 +58,134 @@
     return !!(v && v.hasDraft && v.hasDraft());
   }
 
+  /** A moment the popup may open by itself: nothing unsaved, and not a receipt that was just saved. */
+  function calm() {
+    return !onForm() && !hasDraft() && !/\/saved$/.test(location.hash);
+  }
+
   function reload() {
     if (reloading) return;
     reloading = true;
     location.reload();
   }
 
+  function buildPopup() {
+    updateBtn = h('button', { type: 'button', class: 'btn btn-block', onclick: accept }, 'Update now');
+    pop = h('dialog', { class: 'update-pop', 'aria-labelledby': 'update-pop-title', 'aria-describedby': 'update-pop-text' },
+      // One inner box fills the dialog, so a tap whose target is the dialog itself is a tap outside it.
+      h('div', { class: 'update-pop-inner' },
+        h('div', { class: 'update-pop-band', 'aria-hidden': 'true' }),
+        h('img', { class: 'update-pop-bird', src: BIRD, alt: '', width: 88, height: 88 }),
+        h('div', { class: 'update-pop-body' },
+          h('h2', { id: 'update-pop-title' }, 'Fresh from the nest!'),
+          h('p', { id: 'update-pop-text' },
+            'A new version of Toucan Bill is ready. Updating takes just a second, and your receipts stay safe on this phone.'),
+          h('div', { class: 'update-pop-actions' },
+            updateBtn,
+            h('button', { type: 'button', class: 'btn btn-secondary btn-block', onclick: closePopup }, 'Later')))));
+    pop.addEventListener('cancel', (e) => { e.preventDefault(); closePopup(); });   // Esc, Android Back
+    pop.addEventListener('click', (e) => { if (e.target === pop) closePopup(); });  // a tap on the dimmed page
+    document.body.append(pop);
+  }
+
   /**
-   * Called by the router at the start of each navigation, after the hash has changed.
-   * Returns true if it is reloading (the caller should stop rendering).
+   * Open the popup. Returns false when another dialog is open (it never stacks on top of one), or when the browser
+   * has no <dialog> (iOS before 15.4), where the chip updates straight away instead.
    */
-  function reloadIfReady() {
-    if (!updateReady || hasDraft()) return false;
-    reload();
+  function openPopup() {
+    if (!pop) buildPopup();
+    if (pop.open) return true;
+    if (document.querySelector('dialog[open]') || typeof pop.showModal !== 'function') return false;
+    updateBtn.disabled = false;
+    updateBtn.textContent = 'Update now';
+    pop.showModal();
+    offered = true;   // however it opened, "Later" means later: it won't open by itself again in this page load
     return true;
   }
 
-  /** Show the prompt for a worker that has installed and is waiting. */
-  function showPrompt(worker) {
-    if (!bar) {
-      bar = document.createElement('button');
-      bar.type = 'button';
-      bar.className = 'update-bar';
-      bar.textContent = 'Update available, tap to reload';
-      document.body.append(bar);
+  function closePopup() {
+    if (pop && pop.open) pop.close();
+  }
+
+  function showChip() {
+    if (!chip) {
+      // A tap opens the popup (another dialog can't be open then: it would cover the header).
+      chip = h('button', { type: 'button', class: 'update-chip', 'aria-haspopup': 'dialog', 'aria-label': 'Update ready',
+        onclick: () => { if (!openPopup()) accept(); } },
+        h('span', { class: 'update-chip-pill' }, h('img', { src: BIRD, alt: '', width: 26, height: 26 }), 'Update'));
+      (document.querySelector('.app-header') || document.body).append(chip);
     }
-    bar.hidden = false;
-    bar.onclick = async () => {
-      if (onForm() || hasDraft()) {
-        const ok = await ui.confirm('Reload now to update? What you have typed on this screen will be lost.',
-          { okText: 'Reload', cancelText: 'Not now' });
-        if (!ok) return;
-      }
-      accepted = true;
-      bar.hidden = true;
-      if (updateReady || worker.state === 'activated' || worker.state === 'redundant') return reload();
-      worker.postMessage({ type: 'SKIP_WAITING' }); // controllerchange then reloads
-    };
+    chip.hidden = false;
+  }
+
+  /** The popup opens by itself once per page load, at a calm moment. */
+  function offerPopup() {
+    if (offered || !chip || chip.hidden || !calm()) return;
+    openPopup();
+  }
+
+  /**
+   * Show an update: the chip, and the popup when it's a calm moment (or straight away with `open`).
+   * `worker` is the installed worker waiting to take over (null in a preview).
+   */
+  function showPrompt(worker, { open = false } = {}) {
+    waiting = worker;
+    isPreview = !worker;
+    showChip();
+    if (open) openPopup();
+    else offerPopup();
+  }
+
+  /** "Update now". */
+  async function accept() {
+    if (isPreview) {
+      closePopup();
+      ui.toast('That was a preview. There is no update right now.');
+      return;
+    }
+    const worker = waiting;
+    if (!worker) { closePopup(); return; }
+    if (onForm() || hasDraft()) {
+      closePopup();
+      const ok = await ui.confirm('Reload now to update? What you have typed on this screen will be lost.',
+        { okText: 'Reload', cancelText: 'Not now' });
+      if (!ok) return;   // the chip stays
+    }
+    accepted = true;
+    updateBtn.disabled = true;
+    updateBtn.textContent = 'Updating…';
+    try { sessionStorage.setItem(UPDATED_KEY, String(Date.now())); } catch (e) { /* blocked: no toast afterwards */ }
+    if (updateReady || worker.state === 'activated' || worker.state === 'redundant') return reload();
+    worker.postMessage({ type: 'SKIP_WAITING' }); // controllerchange then reloads
+  }
+
+  /** After "Update now" reloaded the page into the new version: say it worked. */
+  function welcomeBack() {
+    let at = 0;
+    try {
+      at = Number(sessionStorage.getItem(UPDATED_KEY)) || 0;
+      sessionStorage.removeItem(UPDATED_KEY);
+    } catch (e) { return; }
+    if (at && Date.now() - at < UPDATED_WITHIN_MS) ui.toast('All set! Toucan Bill is up to date.');
+  }
+
+  /**
+   * Called by the router at the start of each navigation, after the hash has changed.
+   * Returns true if it is reloading (the caller should stop rendering): another tab took the update and nothing
+   * unsaved is left here. Otherwise a waiting update's popup opens if it hasn't yet and this is a calm moment.
+   */
+  function onNavigate() {
+    if (updateReady && !hasDraft()) {
+      reload();
+      return true;
+    }
+    offerPopup();
+    return false;
   }
 
   function register() {
+    welcomeBack();
+    if (/[?&]update-preview(?:[=&]|$)/.test(location.search)) preview();
     if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
     // Tracked live, not just at load: on a first visit the install takes control without a
     // reload, and later updates in that same tab still need one.
@@ -113,8 +222,6 @@
       .catch((err) => console.error('SW registration failed', err));
   }
 
-  const CHECK_EVERY_MS = 30 * 60 * 1000;
-
   /** Resolve once `worker` has finished installing (or failed), or after `ms`. */
   function settled(worker, ms) {
     return new Promise((resolve) => {
@@ -128,7 +235,7 @@
   }
 
   /**
-   * Settings > "Check for updates". Resolves to 'update' (the prompt is now showing),
+   * Settings > "Check for updates". Resolves to 'update' (the popup is now open),
    * 'current' (nothing new) or 'unsupported' (no service worker here). Rejects when offline.
    */
   async function check() {
@@ -141,7 +248,7 @@
     }
     const worker = reg.waiting || (updateReady && reg.active);
     if (worker && navigator.serviceWorker.controller) {
-      showPrompt(worker);
+      showPrompt(worker, { open: true });
       return 'update';
     }
     return 'current';
@@ -159,5 +266,11 @@
     });
   }
 
-  window.appUpdate = { register, reloadIfReady, check, version };
+  /** Show the popup and chip with no update (?update-preview), unless a real update is already showing. */
+  function preview() {
+    if (!waiting) showPrompt(null, { open: true });
+    else openPopup();
+  }
+
+  window.appUpdate = { register, onNavigate, check, version, preview };
 })();
