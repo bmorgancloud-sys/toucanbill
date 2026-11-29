@@ -50,6 +50,13 @@
   //   paymentInstructions: how customers can pay (bank, E-Kyash...): invoice PDFs and WhatsApp payment reminders.
   const OPTIONAL_SETTINGS = ['paymentInstructions'];
 
+  // Settings > Charge GST (boolean). Not in DEFAULT_SETTINGS on purpose: an install (or backup) with no choice saved
+  // gets it ONCE from its own records (receipt.gstUsed: on if anything charged GST, so live GST shops keep GST; a
+  // new install has nothing, so off), in ensureDefaults and replaceAll. After that only the user changes it.
+  // Read it with gstOn(settings): a missing value (before ensureDefaults has run) counts as on, as before.
+  const GST_KEY = 'gstEnabled';
+  const gstOn = (settings) => !settings || settings[GST_KEY] !== false;
+
   let dbPromise = null;
 
   function upgrade(idb, oldVersion, tx) {
@@ -191,14 +198,22 @@
     return out;
   }
 
-  /** Write any missing default settings. Safe to call on every start. */
+  /**
+   * Write any missing default settings. Safe to call on every start. The first start without a Charge GST choice
+   * saves one from the records (see GST_KEY), in the same transaction; records are only read, never written.
+   */
   async function ensureDefaults() {
     const idb = await open();
-    const tx = idb.transaction('settings', 'readwrite');
+    const tx = idb.transaction(['settings', 'receipts', 'quotes'], 'readwrite');
     const s = tx.objectStore('settings');
     const existing = new Set(await promisify(s.getAllKeys()));
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
       if (!existing.has(key)) s.put({ key, value });
+    }
+    if (!existing.has(GST_KEY)) {
+      const [receipts, quotes] = await Promise.all([
+        promisify(tx.objectStore('receipts').getAll()), promisify(tx.objectStore('quotes').getAll())]);
+      s.put({ key: GST_KEY, value: receipt.gstUsed(receipts, quotes) });
     }
     await txDone(tx);
   }
@@ -449,6 +464,9 @@
       for (const key of OPTIONAL_SETTINGS) {
         if (Object.prototype.hasOwnProperty.call(data.settings || {}, key)) settings.put({ key, value: data.settings[key] });
       }
+      // Charge GST: the file's choice, else the one-time rule on the records being imported.
+      const fileGst = data.settings && data.settings[GST_KEY];
+      settings.put({ key: GST_KEY, value: typeof fileGst === 'boolean' ? fileGst : receipt.gstUsed(data.receipts, data.quotes) });
       for (const type of Object.keys(DOC_TYPES)) {
         settings.put({ key: 'counter_' + type, value: (data.counters && data.counters[type]) || 0 });
       }
@@ -495,6 +513,7 @@
     STORES,
     DEFAULT_SETTINGS,
     OPTIONAL_SETTINGS,
+    gstOn,
     open,
     get, getAll, getAllByIndex, count, put, putMany, remove, clear,
     getSetting, setSetting, setSettings, getSettings, ensureDefaults,

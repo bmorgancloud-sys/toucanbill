@@ -292,6 +292,18 @@
     drawLogo();
 
     const rate = h('input', { type: 'text', inputmode: 'decimal', value: money.formatRate(s.gstRateBp), maxlength: 6 });
+    // Charge GST: off hides the rate and the business TIN here (they stay saved), and makes new documents GST-free.
+    const gstToggle = h('input', { type: 'checkbox', id: 'gst-enabled', checked: db.gstOn(s) });
+    const gstLabel = h('span', { class: 'check-label' });
+    const rateField = field('GST rate (%)', rate, { hint: 'Belize standard rate is 12.5%. Applies to new receipts only.' });
+    const tinField = field('GST TIN', tin, { hint: 'Your GST registration number. Printed on every receipt.' });
+    function showGst() {
+      const r = money.parseRate(rate.value);
+      gstLabel.textContent = 'Charge GST (' + money.formatRate(r == null ? s.gstRateBp : r) + '%)';
+      rateField.hidden = tinField.hidden = !gstToggle.checked;
+    }
+    gstToggle.addEventListener('change', showGst);
+    rate.addEventListener('input', showGst);
     const receiptPrefix = h('input', { type: 'text', value: s.receiptPrefix, maxlength: 10, autocapitalize: 'characters' });
     const quotePrefix = h('input', { type: 'text', value: s.quotePrefix, maxlength: 10, autocapitalize: 'characters' });
     const receiptPreview = h('span');
@@ -325,12 +337,14 @@
     receiptPrefix.addEventListener('input', updatePreviews);
     quotePrefix.addEventListener('input', updatePreviews);
     updatePreviews();
+    showGst();
 
     async function onSubmit(e) {
       e.preventDefault();
       let ok = true;
 
-      const rateBp = money.parseRate(rate.value);
+      // GST off: the hidden rate is kept as saved, so a typo there can't block the save.
+      const rateBp = gstToggle.checked ? money.parseRate(rate.value) : s.gstRateBp;
       setError(rate, rateBp == null ? 'Enter a rate from 0 to 100, e.g. 12.5' : '');
       if (rateBp == null) ok = false;
 
@@ -370,6 +384,7 @@
           },
           logo,
           gstRateBp: rateBp,
+          gstEnabled: gstToggle.checked,
           receiptPrefix: receiptPrefix.value.trim(),
           quotePrefix: quotePrefix.value.trim(),
           receiptFooter: footer.value.trim(),
@@ -401,10 +416,13 @@
         field('Address', address),
         field('Phone', phone),
         field('Email', email),
-        field('GST TIN', tin, { hint: 'Your GST registration number. Printed on every receipt.' })),
-      h('section', { class: 'card' },
+        tinField),
+      h('section', { class: 'card', id: 'gst' },
         h('h2', null, 'GST'),
-        field('GST rate (%)', rate, { hint: 'Belize standard rate is 12.5%. Applies to new receipts only.' })),
+        h('label', { class: 'check', for: 'gst-enabled' }, gstToggle,
+          h('span', null, gstLabel, h('span', { class: 'field-hint' }, 'Turn on if your business is GST-registered.'))),
+        rateField,
+        h('p', { class: 'field-hint' }, 'Changing this only affects new receipts, invoices and quotes. Saved ones keep their own GST.')),
       h('section', { class: 'card' },
         h('h2', null, 'Numbering'),
         field('Receipt prefix', receiptPrefix),

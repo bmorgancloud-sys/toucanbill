@@ -10,7 +10,9 @@
   const { h, field, setError, checkbox, toast, confirm, byName, replaceRoute, empty } = ui;
 
   async function renderList({ el }) {
-    const [products, rateBp] = await Promise.all([db.getAll('products'), db.getSetting('gstRateBp')]);
+    const [products, settings] = await Promise.all([db.getAll('products'), db.getSettings()]);
+    const rateBp = settings.gstRateBp;
+    const gstOn = db.gstOn(settings);   // Charge GST off: no "incl." price, no Zero-rated badge (the flag is kept)
     products.sort(byName);
 
     const list = h('ul', { class: 'list' });
@@ -30,10 +32,10 @@
               h('span', { class: 'list-title' }, h('span', { class: 'list-title-text' }, p.name)),
               h('span', { class: 'list-sub' },
                 p.unit ? 'per ' + p.unit : null,
-                p.zeroRated ? h('span', { class: 'badge' }, 'Zero-rated') : null)),
+                p.zeroRated && gstOn ? h('span', { class: 'badge' }, 'Zero-rated') : null)),
             h('span', { class: 'list-end' },
               h('span', { class: 'list-amount' }, money.formatCents(p.priceCents)),
-              h('span', { class: 'list-sub' }, money.formatCents(inc) + ' incl.'))));
+              gstOn ? h('span', { class: 'list-sub' }, money.formatCents(inc) + ' incl.') : null)));
       }));
       if (!rows.length) {
         list.append(h('li', null, empty(products.length ? 'No products match.' : 'No products yet. Tap + to add one.')));
@@ -50,7 +52,10 @@
   async function renderForm({ el, params, setTitle }) {
     const isNew = params[0] === 'new';
     const id = isNew ? null : Number(params[0]);
-    const rateBp = await db.getSetting('gstRateBp');
+    const settings = await db.getSettings();
+    const rateBp = settings.gstRateBp;
+    // Charge GST off: plain "Price", no GST line, no zero-rated box. The product keeps its zeroRated flag as saved.
+    const gstOn = db.gstOn(settings);
     const existing = isNew ? null : await db.get('products', id);
 
     if (!isNew && !existing) {
@@ -73,7 +78,7 @@
 
     function updateIncl() {
       const cents = money.priceError(price.value) ? null : money.parseCents(price.value);
-      if (cents == null) { incl.textContent = ''; return; }
+      if (cents == null || !gstOn) { incl.textContent = ''; return; }
       const gst = zero.checked ? 0 : money.gstOn(cents, rateBp);
       incl.textContent = zero.checked
         ? 'No GST. Customer pays ' + money.formatCents(cents)
@@ -134,10 +139,10 @@
     el.append(h('form', { class: 'form', novalidate: true, onsubmit: onSubmit },
       h('section', { class: 'card' },
         field('Name', name, { required: true }),
-        field('Price excl. GST ($)', price, { required: true }),
+        field(gstOn ? 'Price excl. GST ($)' : 'Price ($)', price, { required: true }),
         incl,
         field('Unit', unit, { hint: 'Optional.' }),
-        checkbox('Zero-rated / exempt', zero, 'No GST is charged on this item.')),
+        gstOn ? checkbox('Zero-rated / exempt', zero, 'No GST is charged on this item.') : null),
       isNew ? null : h('div', { class: 'form-actions' },
         h('button', { type: 'button', class: 'btn btn-danger-outline btn-block', onclick: onDelete }, 'Delete product')),
       h('div', { class: 'sticky-bar sticky-bar-buttons' },

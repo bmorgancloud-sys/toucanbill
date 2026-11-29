@@ -70,6 +70,7 @@
     }
     setTitle(isNew ? 'Add customer' : 'Edit customer');
     const c = existing || { name: '', phone: '', email: '', address: '', tin: '' };
+    const gstOn = db.gstOn(await db.getSettings());   // Charge GST off: the TIN field is hidden, a saved TIN is kept
 
     const name = h('input', { type: 'text', value: c.name, maxlength: 100, required: true, autocomplete: 'off' });
     const phone = h('input', { type: 'tel', value: c.phone, inputmode: 'tel', maxlength: 40, autocomplete: 'off' });
@@ -133,7 +134,7 @@
         field('Phone', phone),
         field('Email', email),
         field('Address', address),
-        field('TIN', tin, { hint: 'Optional. For business customers who need it on their invoice.' })),
+        gstOn ? field('TIN', tin, { hint: 'Optional. For business customers who need it on their invoice.' }) : null),
       isNew ? null : h('div', { class: 'form-actions' },
         h('button', { type: 'button', class: 'btn btn-danger-outline btn-block', onclick: onDelete }, 'Delete customer')),
       h('div', { class: 'sticky-bar sticky-bar-buttons' },

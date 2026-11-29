@@ -27,7 +27,7 @@
           type: 'radio', name: 'doc-kind', id: 'kind-' + id, value: id, checked: draft.mode === id,
           onchange: () => { draft = editor.withMode(draft, id); ctx.el.replaceChildren(); render(ctx); },
         }),
-        h('label', { for: 'kind-' + id }, h('span', null, label), h('small', null, sub)),
+        h('label', { for: 'kind-' + id, class: 'kind-' + id }, h('span', null, label), h('small', null, sub)),
       ]));
   }
 

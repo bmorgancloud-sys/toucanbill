@@ -37,7 +37,7 @@
       h('p', { class: 'detail-meta detail-due' + (status === 'overdue' ? ' is-overdue' : '') }, dueText(inv, status)),
       inv.quoteId ? h('p', { class: 'detail-meta detail-link' },
         'From quote ', h('a', { href: '#/quote/' + inv.quoteId }, inv.quoteNumber || 'quote')) : null,
-      detail.billTo(inv.customer),
+      detail.billTo(inv.customer, receipt.showsGst(inv)),
       detail.linesAndTotals(inv),
       inv.notes ? h('div', { class: 'detail-notes' },
         h('div', { class: 'detail-label' }, 'Notes'),
@@ -140,7 +140,7 @@
     const date = h('input', { type: 'date', value: today, min: calc.invoiceDay(inv), max: today });
     const note = h('input', { type: 'text', maxlength: 200, autocomplete: 'off', placeholder: 'Optional' });
     const formErr = h('p', { class: 'field-error', hidden: true, role: 'alert' });
-    const save = h('button', { type: 'submit', class: 'btn btn-block' }, 'Save payment');
+    const save = h('button', { type: 'submit', class: 'btn btn-block btn-invoice' }, 'Save payment');
     amount.addEventListener('input', () => setError(amount, ''));
     date.addEventListener('input', () => setError(date, ''));
     date.addEventListener('change', () => setError(date, ''));
@@ -243,7 +243,7 @@
 
     el.append(...[
       inv.voided ? voidNotice(inv) : null,
-      detail.businessCard(inv.business),
+      detail.businessCard(inv.business, receipt.showsGst(inv)),
       invoiceCard(inv, status),
       !inv.voided && owed > 0 ? recordCard(inv, redraw) : null,
       payments.card,

@@ -10,6 +10,7 @@
  *   gstRateBp, subtotalCents, taxableCents, zeroRatedCents, gstCents, totalCents,
  *   business: { name, address, phone, email, gstTin },      // snapshot at time of sale
  *   footer,
+ *   gstOff?: true,                                          // saved with Settings > Charge GST off: rate 0, no GST/TIN shown
  *   voided?, voidedAt?, voidReason?,                        // set by db.voidReceipt; receipts are never deleted
  *   quoteId?, quoteNumber?                                  // set by db.saveConvertedReceipt when made from a quote
  * }
@@ -74,7 +75,10 @@
       unitCents: l.unitCents,
       zeroRated: !!l.zeroRated,
     }));
-    const t = money.calcTotals(lines, settings.gstRateBp);
+    // Charge GST off (settings.gstEnabled false): rate 0, so every line's GST is 0. The zero-rated flags are kept.
+    const gstOff = settings.gstEnabled === false;
+    const rateBp = gstOff ? 0 : settings.gstRateBp;
+    const t = money.calcTotals(lines, rateBp);
     const iso = now.toISOString();
     return {
       type: 'receipt',
@@ -88,7 +92,7 @@
       },
       paymentMethod: input.paymentMethod,
       lines: lines.map((l, i) => ({ ...l, netCents: t.lines[i].netCents, gstCents: t.lines[i].gstCents })),
-      gstRateBp: settings.gstRateBp,
+      gstRateBp: rateBp,
       subtotalCents: t.subtotalCents,
       taxableCents: t.taxableCents,
       zeroRatedCents: t.zeroRatedCents,
@@ -96,7 +100,25 @@
       totalCents: t.totalCents,
       business: { ...settings.business },
       footer: settings.receiptFooter || '',
+      ...(gstOff ? { gstOff: true } : {}),
     };
+  }
+
+  /**
+   * Does this saved record show GST (GST lines, rate column, business and customer TIN)? Decided by the record,
+   * never by the current setting: everything saved before the GST setting existed (no gstOff) shows it as always,
+   * and so does any record that actually charged GST.
+   */
+  function showsGst(r) {
+    return !(r && r.gstOff === true && !r.gstCents);
+  }
+
+  /**
+   * The one-time default for Settings > Charge GST on an install (or backup) that has no choice saved yet:
+   * on if any receipt, invoice or quote charged GST, otherwise off.
+   */
+  function gstUsed(...lists) {
+    return lists.some((list) => (list || []).some((r) => r && Number(r.gstCents) > 0));
   }
 
   /** Local "YYYY-MM-DD" of a Date (receipt.js loads before filter.js). */
@@ -158,11 +180,14 @@
     out.push('');
     for (const l of r.lines) {
       out.push(money.formatQty(l.qtyMilli) + ' x ' + l.description + ': ' + money.formatCents(l.netCents)
-        + (l.zeroRated ? ' (zero-rated)' : ''));
+        + (l.zeroRated && showsGst(r) ? ' (zero-rated)' : ''));
     }
     out.push('');
-    out.push('Subtotal: ' + money.formatCents(r.subtotalCents));
-    out.push('GST (' + money.formatRate(r.gstRateBp) + '%): ' + money.formatCents(r.gstCents));
+    const gst = showsGst(r);
+    if (gst) {
+      out.push('Subtotal: ' + money.formatCents(r.subtotalCents));
+      out.push('GST (' + money.formatRate(r.gstRateBp) + '%): ' + money.formatCents(r.gstCents));
+    }
     out.push('Total: BZD ' + money.formatCents(r.totalCents));
     if (isQuote) {
       if (r.validUntil) out.push('Valid until: ' + formatDay(r.validUntil));
@@ -178,7 +203,7 @@
     } else {
       out.push('Paid by: ' + paymentLabel(r.paymentMethod));
     }
-    if (r.business && r.business.gstTin) out.push('GST TIN: ' + r.business.gstTin);
+    if (gst && r.business && r.business.gstTin) out.push('GST TIN: ' + r.business.gstTin);
     return out.join('\n');
   }
 
@@ -196,7 +221,7 @@
     out.push('Amount paid: BZD ' + money.formatCents(p.amountCents) + ' (' + paymentLabel(p.method) + ')');
     out.push('Total paid to date: ' + money.formatCents(f.paidToDateCents) + ' of ' + money.formatCents(inv.totalCents));
     out.push('Balance remaining: ' + money.formatCents(f.balanceAfterCents) + (f.balanceAfterCents ? '' : ' (paid in full)'));
-    if (inv.business && inv.business.gstTin) out.push('GST TIN: ' + inv.business.gstTin);
+    if (showsGst(inv) && inv.business && inv.business.gstTin) out.push('GST TIN: ' + inv.business.gstTin);
     return out.join('\n');
   }
 
@@ -221,7 +246,7 @@
     return String(r.number).replace(/[^\w.-]+/g, '_') + '.pdf';
   }
 
-  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime, buildReceipt, buildInvoice, withTotals, summaryText, paymentText, whatsappNumber, whatsappUrl, pdfFileName };
+  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime, buildReceipt, buildInvoice, withTotals, showsGst, gstUsed, summaryText, paymentText, whatsappNumber, whatsappUrl, pdfFileName };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.receipt = api;

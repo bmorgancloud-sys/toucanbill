@@ -126,7 +126,7 @@ async function connect(wsUrl) {
 /**
  * Start server + Chrome and open the app at `hash`. Returns page helpers and close().
  */
-async function open(hash = '#/new', { root } = {}) {
+async function open(hash = '#/new', { root, gst = true } = {}) {
   const server = await serve(root);
   const base = `http://localhost:${server.address().port}/`;
   let chrome;
@@ -186,6 +186,13 @@ async function open(hash = '#/new', { root } = {}) {
     await setWidth(WIDTH);
     await goto(base + hash);
     await waitFor('typeof db === "object" && !!document.querySelector("#view > div")', 'app to start');
+    // Tests written before Settings > Charge GST expect GST on new documents, so GST is turned on for them (as a GST
+    // shop has it). { gst: false } keeps the new-install default (off). An older version (root) is left as it is.
+    if (!root && gst) {
+      await evaluate(`db.setSetting('gstEnabled', true).then(() => true)`);
+      await reloadAt(hash);
+      await waitFor('typeof db === "object" && !!document.querySelector("#view > div")', 'app to restart with GST on');
+    }
   } catch (err) {
     // Setup failed, so the test's after() has nothing to close: clean up here, or Chrome keeps
     // `node --test` waiting forever.
@@ -195,4 +202,25 @@ async function open(hash = '#/new', { root } = {}) {
   return { server, base, cdp, evaluate, waitFor, goto, reloadAt, setWidth, close, sleep, WIDTH };
 }
 
-module.exports = { open, WIDTH, sleep };
+/**
+ * A snapshot ({ rows: { settings: [...] }, local: {...} }) without what updating to this version adds on purpose:
+ * the Charge GST settings row, gstEnabled (db.ensureDefaults; check it with gstSetting()), and localStorage
+ * resibobz.lastReleaseShown (the release message, js/update.js whatsNew; set a moment after start). Update tests
+ * compare everything else row for row.
+ */
+const RELEASE_KEY = 'resibobz.lastReleaseShown';
+function withoutAdded(snap) {
+  const out = { ...snap, rows: { ...snap.rows, settings: snap.rows.settings.filter((r) => r.key !== 'gstEnabled') } };
+  if (snap.local) {
+    out.local = { ...snap.local };
+    delete out.local[RELEASE_KEY];
+  }
+  return out;
+}
+/** The stored gstEnabled value in a snapshot (undefined when there is no row). */
+function gstSetting(snap) {
+  const row = snap.rows.settings.find((r) => r.key === 'gstEnabled');
+  return row ? row.value : undefined;
+}
+
+module.exports = { open, WIDTH, sleep, withoutAdded, gstSetting };

@@ -82,6 +82,7 @@
       mode: 'invoice',
       editing: true,
       invoiceDate: inv.date,
+      gst: { on: receipt.showsGst(inv), rateBp: inv.gstRateBp },   // its own GST, whatever Settings says now
       saveLabel: 'Save changes',
       docWord: 'Invoice',
       save: async (input) => {

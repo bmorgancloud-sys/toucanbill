@@ -15,7 +15,7 @@
         h('span', null, receipt.formatDateTime(r.date))),
       r.quoteId ? h('p', { class: 'detail-meta detail-link' },
         'From quote ', h('a', { href: '#/quote/' + r.quoteId }, r.quoteNumber || 'quote')) : null,
-      detail.billTo(r.customer),
+      detail.billTo(r.customer, receipt.showsGst(r)),
       detail.linesAndTotals(r),
       h('p', { class: 'detail-meta' }, 'Paid by ' + receipt.paymentLabel(r.paymentMethod)),
       r.footer ? h('p', { class: 'detail-meta' }, h('span', { class: 'detail-label' }, 'Note: '), r.footer) : null);
@@ -58,7 +58,7 @@
 
     el.append(...[
       r.voided ? voidNotice(r) : null,
-      detail.businessCard(r.business),
+      detail.businessCard(r.business, receipt.showsGst(r)),
       receiptCard(r),
       h('div', { class: 'form-actions' },
         share.nodes,

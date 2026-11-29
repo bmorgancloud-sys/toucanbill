@@ -10,7 +10,9 @@
  *
  * The caller owns the draft (a plain object from newDraft()/fromDocument()); inputs hold raw
  * strings and are parsed to cents/thousandths for totals and on save. The caller does the saving:
- *   editor.mount(el, { draft, mode, saveLabel, docWord, save: async (input, settings) => savedDoc,
+ *   editor.mount(el, { draft, mode, saveLabel, docWord, gst, save: async (input, settings) => savedDoc,
+ *   gst (optional, for editing a saved document): { on, rateBp } = that document's own GST, so an edit never adds or
+ *   drops GST. Without it, Settings > Charge GST decides (db.gstOn): off = no GST, no zero-rated box, no TIN.
  *                      invoiceDate, editing })   // invoice: its date (due date check), and editing = no down payment
  * input = { customer, lines: [{description, qtyMilli, unitCents, zeroRated}],
  *           paymentMethod | validUntil+notes | dueDate+notes+downPayment ({ amountCents, method } or null) }
@@ -89,7 +91,8 @@
     const [settings, products, customers] = await Promise.all([
       db.getSettings(), db.getAll('products'), db.getAll('customers'),
     ]);
-    const rateBp = settings.gstRateBp;
+    const gstOn = opts.gst ? opts.gst.on : db.gstOn(settings);
+    const rateBp = !gstOn ? 0 : opts.gst && Number.isSafeInteger(opts.gst.rateBp) ? opts.gst.rateBp : settings.gstRateBp;
     const rateText = money.formatRate(rateBp) + '%';
     products.sort(ui.byName);
     customers.sort(ui.byName);
@@ -109,7 +112,7 @@
           p.unit ? h('span', { class: 'typeahead-sub' }, 'per ' + p.unit) : null),
         h('span', { class: 'typeahead-end' },
           h('span', { class: 'list-amount' }, money.formatCents(p.priceCents)),
-          p.zeroRated ? h('span', { class: 'badge' }, 'Zero-rated') : null),
+          p.zeroRated && gstOn ? h('span', { class: 'badge' }, 'Zero-rated') : null),
       ];
     }
 
@@ -121,9 +124,9 @@
     }
 
     // ---- Setup hint ----
-    const setupHint = !settings.business.name || !settings.business.gstTin
+    const setupHint = !settings.business.name || (gstOn && !settings.business.gstTin)
       ? h('div', { class: 'card setup-hint' },
-          'Add your business name and GST TIN in ',
+          gstOn ? 'Add your business name and GST TIN in ' : 'Add your business name in ',
           h('a', { href: '#/settings' }, 'Settings'),
           ' so they appear on ' + (mode === 'quote' ? 'quotes.' : isInvoice ? 'invoices.' : 'receipts.'))
       : null;
@@ -202,7 +205,7 @@
         if (!p) { lineTotal.textContent = ''; return; }
         const c = money.calcLine(p, rateBp);
         lineTotal.textContent = money.formatCents(c.netCents)
-          + (l.zeroRated ? ' · zero-rated' : ' + GST ' + money.formatCents(c.gstCents));
+          + (!gstOn ? '' : l.zeroRated ? ' · zero-rated' : ' + GST ' + money.formatCents(c.gstCents));
       }
 
       /** Fill the line's price and GST status from a saved product. */
@@ -260,7 +263,7 @@
         h('div', { class: 'line-grid' },
           field('Qty', qty),
           field('Unit price ($)', price)),
-        checkbox('Zero-rated / exempt', zero),
+        gstOn ? checkbox('Zero-rated / exempt', zero) : null,   // off: hidden, the line keeps its zeroRated flag
         lineTotal);
     }
 
@@ -271,6 +274,11 @@
         t = money.calcTotals(parsed, rateBp);
       } catch {
         totalsEl.replaceChildren(h('span', { class: 'sticky-total' }, 'Total too large'));
+        return;
+      }
+      // Charge GST off: just the Total (subtotal and total are the same).
+      if (!gstOn) {
+        totalsEl.replaceChildren(h('span', { class: 'sticky-total' }, h('small', null, 'Total '), money.formatCents(t.totalCents)));
         return;
       }
       // Compact so the sticky bar stays short on a 360px-wide phone.
@@ -353,7 +361,7 @@
     }
 
     // ---- Save ----
-    const saveBtn = h('button', { type: 'submit', class: 'btn' }, saveLabel);
+    const saveBtn = h('button', { type: 'submit', class: isInvoice ? 'btn btn-invoice' : 'btn' }, saveLabel);
 
     async function onSubmit(e) {
       e.preventDefault();
@@ -473,11 +481,11 @@
         }),
         field('Phone', custPhone, { hint: isInvoice ? 'Strongly suggested: payment reminders go by WhatsApp.' : 'Optional. Used for the WhatsApp link.' }),
         phoneWarning,
-        field('TIN', custTin, { hint: 'Optional. Printed under Bill To.' }),
+        gstOn ? field('TIN', custTin, { hint: 'Optional. Printed under Bill To.' }) : null,
         field('Address', custAddress, { hint: 'Optional. Printed under Bill To.' })),
       h('section', { class: 'items-section' },
         h('h2', { class: 'section-title' }, 'Items'),
-        h('p', { class: 'field-hint items-hint' }, 'Prices exclude GST.'),
+        gstOn ? h('p', { class: 'field-hint items-hint' }, 'Prices exclude GST.') : null,
         linesEl,
         addItem),
       extraSection,

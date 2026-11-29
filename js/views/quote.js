@@ -45,7 +45,7 @@
         h('span', null, receipt.formatDate(q.date))),
       h('p', { class: 'detail-meta detail-valid' },
         h('span', { class: 'detail-label' }, 'Valid until: '), receipt.formatDay(q.validUntil) || '-'),
-      detail.billTo(q.customer),
+      detail.billTo(q.customer, receipt.showsGst(q)),
       detail.linesAndTotals(q),
       q.notes ? h('div', { class: 'detail-notes' },
         h('div', { class: 'detail-label' }, 'Notes / terms'),
@@ -83,7 +83,7 @@
 
     el.append(...[
       statusNotice(q, status, became),
-      detail.businessCard(q.business),
+      detail.businessCard(q.business, receipt.showsGst(q)),
       quoteCard(q, status),
       h('div', { class: 'form-actions' },
         share.nodes, convertBtn, invoiceBtn, editBtn,

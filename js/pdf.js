@@ -123,7 +123,8 @@
    * Page header shared by every document: logo + business details + GST TIN on the left,
    * big title and [label, value] meta rows on the right. Returns the y below the taller side.
    */
-  function drawHeader(doc, { b, logo, title, meta, pageW, titleSize = 22 }) {
+  // gst false (a document saved with Charge GST off, or a GST-free summary): no GST TIN.
+  function drawHeader(doc, { b, logo, title, meta, pageW, titleSize = 22, gst = true }) {
     const R = pageW - M;
     const META_X = R - 58;           // left edge of the meta labels
 
@@ -136,7 +137,7 @@
     setFont(doc, 9, 'normal', MUTED);
     leftY = textBlock(doc, b.address, textX, leftY + 1, { maxWidth: textW });
     leftY = textBlock(doc, [b.phone, b.email].filter(Boolean).join('  ·  '), textX, leftY, { maxWidth: textW });
-    if (b.gstTin) {
+    if (gst && b.gstTin) {
       setFont(doc, 9, 'bold');
       leftY = textBlock(doc, 'GST TIN: ' + b.gstTin, textX, leftY + 1, { maxWidth: textW });
     }
@@ -172,6 +173,9 @@
 
     const isQuote = r.type === 'quote';
     const isInvoice = calc.isInvoice(r);
+    // The record decides, never the current setting: saved with Charge GST off = no GST column, GST summary,
+    // Subtotal/GST rows or TINs, just the Total. Every older record (and any that charged GST) shows them as before.
+    const gst = receipt.showsGst(r);
     const kind = isQuote ? 'Quotation' : isInvoice ? 'Invoice' : 'Receipt';
     const paid = isInvoice ? calc.amountPaid(r) : 0;
     const due = isInvoice ? calc.balance(r) : 0;
@@ -206,7 +210,7 @@
       meta.push(['Status', 'VOID']);
       if (r.voidedAt) meta.push(['Voided', receipt.formatDate(r.voidedAt)]);
     }
-    const headerY = drawHeader(doc, { b, logo, title: kind.toUpperCase(), meta, pageW });
+    const headerY = drawHeader(doc, { b, logo, title: kind.toUpperCase(), meta, pageW, gst });
 
     // ---- Customer ----
     let y = headerY + 6;
@@ -222,7 +226,7 @@
     const cust = r.customer || {};
     setFont(doc, 9, 'normal', MUTED);
     if (cust.phone) y = textBlock(doc, cust.phone, M, y + 0.5);
-    if (cust.tin) y = textBlock(doc, 'TIN: ' + cust.tin, M, y + 0.5);
+    if (gst && cust.tin) y = textBlock(doc, 'TIN: ' + cust.tin, M, y + 0.5);
     if (cust.address) y = textBlock(doc, cust.address, M, y + 0.5, { maxWidth: 120 });
     y += 6;
 
@@ -230,25 +234,32 @@
     window.autoTable(doc, {
       startY: y,
       margin: { left: M, right: M, bottom: FOOTER_SPACE },
-      head: [['Description', 'Qty', 'Unit price', 'GST', 'Amount']],
+      head: [gst ? ['Description', 'Qty', 'Unit price', 'GST', 'Amount'] : ['Description', 'Qty', 'Unit price', 'Amount']],
       body: r.lines.map((l) => [
         l.description,
         money.formatQty(l.qtyMilli),
         fmt(l.unitCents),
-        l.zeroRated ? 'Zero-rated' : rateText,
+        ...(gst ? [l.zeroRated ? 'Zero-rated' : rateText] : []),
         fmt(l.netCents),
       ]),
       theme: 'striped',
       styles: { font: 'helvetica', fontSize: 9.5, cellPadding: 2.5, textColor: TEXT, overflow: 'linebreak' },
       headStyles: { fillColor: BRAND, textColor: 255, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [244, 246, 249] },
-      columnStyles: {
-        0: { cellWidth: 'auto' },
-        1: { halign: 'right', cellWidth: 16 },
-        2: { halign: 'right', cellWidth: 28 },
-        3: { halign: 'right', cellWidth: 24 },
-        4: { halign: 'right', cellWidth: 30 },
-      },
+      columnStyles: gst
+        ? {
+          0: { cellWidth: 'auto' },
+          1: { halign: 'right', cellWidth: 16 },
+          2: { halign: 'right', cellWidth: 28 },
+          3: { halign: 'right', cellWidth: 24 },
+          4: { halign: 'right', cellWidth: 30 },
+        }
+        : {
+          0: { cellWidth: 'auto' },
+          1: { halign: 'right', cellWidth: 16 },
+          2: { halign: 'right', cellWidth: 28 },
+          3: { halign: 'right', cellWidth: 30 },
+        },
       didParseCell: (d) => {
         if (d.section === 'head' && d.column.index > 0) d.cell.styles.halign = 'right';
       },
@@ -266,7 +277,7 @@
     const gstBody = [];
     if (r.taxableCents || !r.zeroRatedCents) gstBody.push(['Standard rated (' + rateText + ')', fmt(r.taxableCents), fmt(r.gstCents)]);
     if (r.zeroRatedCents) gstBody.push(['Zero-rated / exempt', fmt(r.zeroRatedCents), fmt(0)]);
-    window.autoTable(doc, {
+    if (gst) window.autoTable(doc, {
       startY: y,
       margin: { left: M, bottom: FOOTER_SPACE },
       tableWidth: 92,
@@ -291,8 +302,10 @@
       doc.text(value, R, ty, { align: 'right', baseline: 'top' });
       ty += 6;
     };
-    row('Subtotal', fmt(r.subtotalCents));
-    row('GST (' + rateText + ')', fmt(r.gstCents));
+    if (gst) {
+      row('Subtotal', fmt(r.subtotalCents));
+      row('GST (' + rateText + ')', fmt(r.gstCents));
+    }
     doc.setDrawColor(...TEXT);
     doc.setLineWidth(0.4);
     doc.line(labelX, ty, R, ty);
@@ -371,7 +384,8 @@
 
     const meta = [['Payment ref.', p.ref], ['Date', receipt.formatDay(p.date)], ['Invoice no.', inv.number], ['Invoice date', receipt.formatDate(inv.date)]];
     if (inv.voided) meta.push(['Status', 'INVOICE VOID']);
-    let y = drawHeader(doc, { b, logo, title: 'PAYMENT RECEIVED', titleSize: 16, meta, pageW }) + 6;
+    const gst = receipt.showsGst(inv);
+    let y = drawHeader(doc, { b, logo, title: 'PAYMENT RECEIVED', titleSize: 16, meta, pageW, gst }) + 6;
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.3);
     doc.line(M, y, R, y);
@@ -383,7 +397,7 @@
     y = textBlock(doc, cust.name || 'Customer', M, y + 4.5, { maxWidth: 120 });
     setFont(doc, 9, 'normal', MUTED);
     if (cust.phone) y = textBlock(doc, cust.phone, M, y + 0.5);
-    if (cust.tin) y = textBlock(doc, 'TIN: ' + cust.tin, M, y + 0.5);
+    if (gst && cust.tin) y = textBlock(doc, 'TIN: ' + cust.tin, M, y + 0.5);
     y += 6;
 
     y = sectionTitle(doc, 'This payment', y, pageH);
@@ -394,7 +408,7 @@
     ], { width: 120, columnStyles: { 1: { cellWidth: 50 } } }) + 6;
     y = sectionTitle(doc, 'Invoice ' + inv.number, y, pageH);
     y = gridTable(doc, y, null, [
-      ['Invoice total (incl. GST)', fmt(inv.totalCents)],
+      [gst ? 'Invoice total (incl. GST)' : 'Invoice total', fmt(inv.totalCents)],
       ['Total paid to date', fmt(f.paidToDateCents)],
     ], { foot: ['Balance remaining', fmt(f.balanceAfterCents)], width: 120, columnStyles: { 1: { cellWidth: 50 } } }) + 8;
 
@@ -452,7 +466,13 @@
    * by payment method (a total row that equals the money in), then every receipt and invoice of the day and the
    * payments received on earlier invoices, so the figures can be checked against the PDFs.
    */
-  function buildSummary(s, b, logo, pageSize, now) {
+  // gst false (Charge GST off and no GST that day): no GST rows, no GST summary, no TIN.
+  /** Daily Summary: GST rows show while Charge GST is on, or when the day had any GST (older GST receipts). */
+  function summaryShowsGst(s, settings) {
+    return db.gstOn(settings) || s.gstCents > 0;
+  }
+
+  function buildSummary(s, b, logo, pageSize, now, gst = true) {
     const fmt = money.formatCents;
     b = b || {};
     const d = s.drawer;
@@ -464,7 +484,7 @@
     const meta = [['Date', dayText], ['Receipts', String(receipts)]];
     if (d.invoiceCount) meta.push(['Invoices', String(d.invoiceCount)]);
     meta.push(['Printed', receipt.formatDateTime(now.toISOString())]);
-    let y = drawHeader(doc, { b, logo, pageW, title: 'DAILY SUMMARY', meta }) + 6;
+    let y = drawHeader(doc, { b, logo, pageW, title: 'DAILY SUMMARY', meta, gst }) + 6;
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.3);
     doc.line(M, y, R, y);
@@ -475,18 +495,19 @@
     y = gridTable(doc, y, null, [
       ['Receipts', String(receipts)],
       ...(d.invoiceCount ? [['Invoices', String(d.invoiceCount)]] : []),
-      ['Subtotal (excl. GST)', fmt(s.subtotalCents)],
-      ['GST collected', fmt(s.gstCents)],
+      ...(gst ? [['Subtotal (excl. GST)', fmt(s.subtotalCents)], ['GST collected', fmt(s.gstCents)]] : []),
     ], { foot: ['Total (BZD)', fmt(s.totalCents)], width: 110, columnStyles: { 1: { cellWidth: 36 } } }) + 6;
 
     // ---- GST summary ----
     const gstBody = s.byRate.map((x) => ['Standard rated (' + money.formatRate(x.gstRateBp) + '%)', fmt(x.taxableCents), fmt(x.gstCents)]);
     if (s.zeroRatedCents) gstBody.push(['Zero-rated / exempt', fmt(s.zeroRatedCents), fmt(0)]);
-    y = sectionTitle(doc, 'GST summary', y, pageH);
-    y = gridTable(doc, y, ['', 'Net', 'GST'], gstBody, {
-      foot: ['Total', fmt(s.subtotalCents), fmt(s.gstCents)],
-      width: 110, columnStyles: { 1: { cellWidth: 30 }, 2: { cellWidth: 26 } },
-    }) + 6;
+    if (gst) {
+      y = sectionTitle(doc, 'GST summary', y, pageH);
+      y = gridTable(doc, y, ['', 'Net', 'GST'], gstBody, {
+        foot: ['Total', fmt(s.subtotalCents), fmt(s.gstCents)],
+        width: 110, columnStyles: { 1: { cellWidth: 30 }, 2: { cellWidth: 26 } },
+      }) + 6;
+    }
 
     // ---- Money in: with invoices, how sales turn into money in ----
     if (summary.involvesInvoices(d)) {
@@ -557,7 +578,7 @@
   /** Daily Summary PDF as a Blob, with the current business details, logo and page size. */
   async function summaryBlob(s, now = new Date()) {
     const [, settings] = await Promise.all([ensureLibs(), db.getSettings()]);
-    return buildSummary(s, settings.business, settings.logo, settings.pageSize, now).output('blob');
+    return buildSummary(s, settings.business, settings.logo, settings.pageSize, now, summaryShowsGst(s, settings)).output('blob');
   }
 
   /**
@@ -632,5 +653,5 @@
     return build(r, logo, pageSize, { paymentInstructions }).output('blob');
   }
 
-  window.pdf = { ensureLibs, documentBlob, paymentBlob, buildPayment, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
+  window.pdf = { summaryShowsGst, ensureLibs, documentBlob, paymentBlob, buildPayment, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
 })();

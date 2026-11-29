@@ -8,23 +8,24 @@
 
   const fmt = (c) => money.formatCents(c);
 
-  function businessCard(b) {
+  // gst: does the document show GST (receipt.showsGst)? A document saved with Charge GST off shows no TINs.
+  function businessCard(b, gst = true) {
     b = b || {};
     return h('section', { class: 'card' },
       h('h2', null, b.name || 'Business'),
       b.address ? h('div', { class: 'pre-line' }, b.address) : null,
       b.phone || b.email ? h('div', { class: 'list-sub' }, [b.phone, b.email].filter(Boolean).join(' · ')) : null,
-      b.gstTin ? h('div', null, h('strong', null, 'GST TIN: '), b.gstTin) : null);
+      gst && b.gstTin ? h('div', null, h('strong', null, 'GST TIN: '), b.gstTin) : null);
   }
 
   /** "Bill to" block for a receipt/quote customer. */
-  function billTo(c) {
+  function billTo(c, gst = true) {
     c = c || {};
     return [
       h('div', { class: 'detail-label' }, 'Bill to'),
       h('div', null, c.name || 'Walk-in customer'),
       c.phone ? h('div', { class: 'list-sub' }, c.phone) : null,
-      c.tin ? h('div', { class: 'list-sub' }, 'TIN: ' + c.tin) : null,
+      gst && c.tin ? h('div', { class: 'list-sub' }, 'TIN: ' + c.tin) : null,
       c.address ? h('div', { class: 'list-sub pre-line' }, c.address) : null,
     ];
   }
@@ -37,6 +38,7 @@
     const usd = money.bzdToUsdCents(r.totalCents);
     const isInvoice = calc.isInvoice(r);
     const due = isInvoice ? calc.balance(r) : 0;
+    const gst = receipt.showsGst(r);   // saved with Charge GST off: no zero-rated notes, no Subtotal/GST rows
     return [
       h('ul', { class: 'summary-lines' }, r.lines.map((l) =>
         h('li', null,
@@ -44,12 +46,12 @@
             l.description,
             h('br'),
             h('span', { class: 'muted' },
-              money.formatQty(l.qtyMilli) + ' × ' + fmt(l.unitCents) + (l.zeroRated ? ' · zero-rated' : ''))),
+              money.formatQty(l.qtyMilli) + ' × ' + fmt(l.unitCents) + (l.zeroRated && gst ? ' · zero-rated' : ''))),
           h('span', { class: 'num' }, fmt(l.netCents))))),
       h('table', { class: 'totals' }, h('tbody', null,
-        h('tr', null, h('th', null, 'Subtotal'), h('td', null, fmt(r.subtotalCents))),
-        r.zeroRatedCents ? h('tr', null, h('th', null, 'Zero-rated / exempt'), h('td', null, fmt(r.zeroRatedCents))) : null,
-        h('tr', null, h('th', null, 'GST (' + money.formatRate(r.gstRateBp) + '%)'), h('td', null, fmt(r.gstCents))),
+        gst ? h('tr', null, h('th', null, 'Subtotal'), h('td', null, fmt(r.subtotalCents))) : null,
+        gst && r.zeroRatedCents ? h('tr', null, h('th', null, 'Zero-rated / exempt'), h('td', null, fmt(r.zeroRatedCents))) : null,
+        gst ? h('tr', null, h('th', null, 'GST (' + money.formatRate(r.gstRateBp) + '%)'), h('td', null, fmt(r.gstCents))) : null,
         h('tr', { class: 'grand' }, h('th', null, 'Total (BZD)'), h('td', { class: 'total-value' }, fmt(r.totalCents))),
         h('tr', null, h('th', null, 'Total (USD at 2:1)'), h('td', { class: 'total-value' }, 'US' + fmt(usd))),
         isInvoice ? h('tr', null, h('th', null, 'Paid'), h('td', null, fmt(calc.amountPaid(r)))) : null,
