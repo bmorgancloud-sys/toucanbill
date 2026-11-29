@@ -10,6 +10,21 @@
 (function () {
   'use strict';
 
+  // ---- Release message: change these two each release ----
+  // RELEASE_ID: a new value for each release. UPDATE_LINES[0]: that release's line, shown the first time (in the update
+  // popup, and once as a toast after the update, js/update.js). The popup then picks any line at random.
+  // "\n" is a line break. Every line must fit the update popup at 320px (the layout browser test checks).
+  const RELEASE_ID = 'invoices-v1';
+  const UPDATE_LINES = [
+    '🦜 Di toucan bring sumting new!\n🧾 Invoices are here! Tap ya',
+    '🦜 Di toucan bring sumting new! Tap ya',
+    '🔥 Fresh like hot Johnny cake! Tap fi reload',
+    '✨ Toucan Bill get ih glow-up! Tap ya',
+    '🛠️ Wi fix up lee bit. Tap fi reload',
+    '😌 No worry, yu receipts safe. Tap fi update',
+  ];
+  window.appRelease = Object.freeze({ id: RELEASE_ID, lines: Object.freeze(UPDATE_LINES.slice()) });
+
   window.Views = window.Views || {};
 
   const TABS = {
@@ -126,6 +141,7 @@
     if (!location.hash) history.replaceState(null, '', '#/' + DEFAULT_TAB);
     navigate();
 
+    appUpdate.whatsNew();   // once per release, never on a brand-new install
     appUpdate.register();
   }
 

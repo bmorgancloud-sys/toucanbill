@@ -126,7 +126,7 @@ test('a database made by the production app loads unchanged after the rebrand up
 
   // ---- 3. Nothing stored changed ----
   const after = await snapshot();
-  assert.deepEqual(harness.withoutGstSetting(after), before, 'IndexedDB rows, schema and localStorage are identical after the update');
+  assert.deepEqual(harness.withoutAdded(after), before, 'IndexedDB rows, schema and localStorage are identical after the update');
   assert.equal(harness.gstSetting(after), true, 'the only new row: Charge GST on, as these receipts charged GST');
   assert.equal(await evaluate('db.DB_NAME'), 'resibobz');
   assert.deepEqual(await evaluate('caches.keys()'), [NEW_CACHE], 'the old offline copy was replaced, not kept alongside');

@@ -150,7 +150,7 @@ test('a phone on the live version, with the old sample data loaded, updates and 
   assert.equal(await evaluate('appUpdate.version()'), NEW_CACHE);
   assert.equal(await evaluate('db.DB_NAME'), 'resibobz');
   const updated = await snapshot('resibobz');
-  assert.deepEqual(harness.withoutGstSetting(updated), mine, 'IndexedDB rows, schema and localStorage are identical after the update');
+  assert.deepEqual(harness.withoutAdded(updated), mine, 'IndexedDB rows, schema and localStorage are identical after the update');
   assert.equal(harness.gstSetting(updated), true, 'the only new row: Charge GST on, as the sample receipts charged GST');
   mine = updated;   // from here on the real data includes that row
   assert.deepEqual(await evaluate('caches.keys()'), [NEW_CACHE]);
@@ -279,7 +279,7 @@ test('Load demo data opens a separate test shop; a full Stats tab; Back to my da
     'back on my data', 15000);
   assert.equal(await evaluate('location.hash'), '#/history');
   assert.equal(await evaluate(`!!document.querySelector('.demo-bar')`), false);
-  assert.deepEqual(await snapshot('resibobz'), mine, 'my data: every row, the schema and localStorage exactly as before the demo');
+  assert.deepEqual(harness.withoutAdded(await snapshot('resibobz')), harness.withoutAdded(mine), 'my data: every row, the schema and localStorage exactly as before the demo');
   assert.ok(await evaluate(`db.count('receipts').then((n) => n === 2)`));
   assert.equal((await snapshot('resibobz-demo')).rows.receipts.length, again, 'the demo stays in its own database');
   assert.deepEqual(await problems(), []);

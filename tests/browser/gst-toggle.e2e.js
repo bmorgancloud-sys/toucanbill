@@ -90,8 +90,11 @@ async function updateFromLive(fill) {
     await evaluate(`window.__old = true; [...document.querySelectorAll('dialog.update-pop[open] button')].find((b) => b.textContent.trim() === 'Update now').click(); true`);
     await waitFor(`!window.__old && typeof receipt === 'object' && typeof receipt.showsGst === 'function' && !!document.querySelector('#view > div')`, 'reload into the new version', 15000);
     assert.equal(await evaluate('appUpdate.version()'), NEW_CACHE);
+    // The release message: this phone has receipts, so the invoices line shows once as a toast after the update.
+    await waitFor(`localStorage.getItem('resibobz.lastReleaseShown') === appRelease.id`, 'release marked as shown', 5000);
+    const whatsNew = await evaluate(`(document.querySelector('.whats-new') || {}).textContent || ''`);
     const after = await evaluate(SNAPSHOT);
-    return { page, before, after, problems: await evaluate('window.__problems || []') };
+    return { page, before, after, whatsNew, problems: await evaluate('window.__problems || []') };
   } catch (err) {
     await page.close();
     throw err;
@@ -106,11 +109,12 @@ function assertOnlyGstAdded(before, after, value) {
   for (const s of ['products', 'customers', 'receipts', 'quotes']) assert.deepEqual(after.rows[s], before.rows[s], s + ' unchanged');
   assert.deepEqual(after.rows.settings.filter((r) => r.key !== 'gstEnabled'), before.rows.settings, 'every old setting unchanged');
   assert.deepEqual(after.rows.settings.filter((r) => r.key === 'gstEnabled'), [{ key: 'gstEnabled', value }]);
-  assert.deepEqual(after.local, before.local, 'localStorage unchanged');
+  assert.deepEqual(harness.withoutAdded(after).local, before.local, 'localStorage unchanged except the release message key');
+  assert.equal(after.local['resibobz.lastReleaseShown'], 'invoices-v1');
 }
 
 test('update from the live version with GST receipts: Charge GST comes out on, nothing stored changes', async () => {
-  const { page, before, after, problems } = await updateFromLive(`
+  const { page, before, after, whatsNew, problems } = await updateFromLive(`
     await db.setSettings({ business: { name: 'Test Store', address: '1 Test Street', phone: '+501 000-0000', email: '', gstTin: '000123456' } });
     const s2 = await db.getSettings();
     await db.saveNewDocument('receipt', receipt.buildReceipt({ customer: { name: 'Test Customer A', tin: 'TIN-77' }, paymentMethod: 'cash',
@@ -120,6 +124,7 @@ test('update from the live version with GST receipts: Charge GST comes out on, n
     await db.putMany({ products: [{ name: 'Test Product B', unit: '', priceCents: 550, zeroRated: true }] });`);
   try {
     assertOnlyGstAdded(before, after, true);
+    assert.match(whatsNew, /Invoices are here!/, 'the what\'s-new toast showed after the update');
     const { evaluate, waitFor } = page;
     // New still charges GST, as before.
     await evaluate(`location.hash = '#/new'; true`);

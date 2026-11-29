@@ -167,13 +167,22 @@ Script load order in `index.html` matters: money, receipt, filter, calc, summary
 `sw.js` is cache-first, so after a deploy the page keeps running the old code while the new worker
 installs. The new worker then **waits** (no `skipWaiting` on install) and `js/update.js` shows (from v43):
 - **A popup** (`dialog.update-pop`): the toucan icon hopping in over a blue band with sparkles, a Belize Kriol headline
-  picked at random each time it opens, never twice in a row (`UPDATE_LINES` in update.js, the user's five lines, e.g.
-  "🦜 Di toucan bring sumting new! Tap ya"; `appUpdate.LINES`; layout.e2e.js checks every line fits), then in English
+  (see **Release message** below; `appUpdate.LINES`; layout.e2e.js checks every line fits), then in English
   "A new version of Toucan Bill is ready. Updating takes just a second, and your receipts stay safe on this phone.",
   **Update now** / **Later**. It opens by itself once per page load and only at a calm moment (`calm()`): never
   over unsaved typing, another dialog, or a just-saved document (`#/…/saved`, about to be shared); otherwise at
   the next calm navigation (`appUpdate.onNavigate()`, called by the router). Once it has opened (any way), Later
   means later for that page load. Settings > "Check for updates" opens it straight away.
+- **Release message** (from v46): `RELEASE_ID` and `UPDATE_LINES` sit together at the top of `js/app.js`
+  (`window.appRelease`). **Each release: change RELEASE_ID and UPDATE_LINES[0] only.** The first popup of a release
+  shows `UPDATE_LINES[0]`, then a random line, never the same twice in a row. localStorage `resibobz.lastReleaseShown`
+  holds the RELEASE_ID already shown (try/catch; blocked storage = always line 0; a `?update-preview` never marks it).
+  A `\n` in a line is a real break: the headline has `white-space: pre-line`, set with `textContent` (never innerHTML),
+  1.125rem under 400px so the two-line invoices line is two lines from 360px (three at 320px).
+  **What's new toast** (`appUpdate.whatsNew()`, called by app.js on start): the popup comes from the OLD version, so
+  the first start on a new RELEASE_ID shows `UPDATE_LINES[0]` once as `.whats-new` at the top (tap or 6 s closes it)
+  and marks it seen. A phone with no receipts, invoices or quotes (a brand-new install) gets no toast, only the mark.
+  Blocked storage: no toast. `tests/browser/release-message.e2e.js` covers both.
 - **A white "Update" chip** (`.update-chip`, toucan + "Update") in the header, until the update is done. Later, a tap
   outside or Back close the popup and keep the chip; the chip opens it again. 48px tap target, header height unchanged.
 - Animations (pop-in, hop, twinkle, chip glow) are off under `prefers-reduced-motion`. No `<dialog>` support (iOS

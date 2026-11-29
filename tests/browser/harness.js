@@ -203,12 +203,19 @@ async function open(hash = '#/new', { root, gst = true } = {}) {
 }
 
 /**
- * A database snapshot ({ rows: { settings: [...] } }) without the Charge GST row. The first start of a version with
- * Settings > Charge GST adds exactly one settings row, gstEnabled (db.ensureDefaults); update tests compare everything
- * else row for row and check that row on its own with gstSetting().
+ * A snapshot ({ rows: { settings: [...] }, local: {...} }) without what updating to this version adds on purpose:
+ * the Charge GST settings row, gstEnabled (db.ensureDefaults; check it with gstSetting()), and localStorage
+ * resibobz.lastReleaseShown (the release message, js/update.js whatsNew; set a moment after start). Update tests
+ * compare everything else row for row.
  */
-function withoutGstSetting(snap) {
-  return { ...snap, rows: { ...snap.rows, settings: snap.rows.settings.filter((r) => r.key !== 'gstEnabled') } };
+const RELEASE_KEY = 'resibobz.lastReleaseShown';
+function withoutAdded(snap) {
+  const out = { ...snap, rows: { ...snap.rows, settings: snap.rows.settings.filter((r) => r.key !== 'gstEnabled') } };
+  if (snap.local) {
+    out.local = { ...snap.local };
+    delete out.local[RELEASE_KEY];
+  }
+  return out;
 }
 /** The stored gstEnabled value in a snapshot (undefined when there is no row). */
 function gstSetting(snap) {
@@ -216,4 +223,4 @@ function gstSetting(snap) {
   return row ? row.value : undefined;
 }
 
-module.exports = { open, WIDTH, sleep, withoutGstSetting, gstSetting };
+module.exports = { open, WIDTH, sleep, withoutAdded, gstSetting };

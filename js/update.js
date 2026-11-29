@@ -4,7 +4,10 @@
  *
  * sw.js is cache-first. After a deploy, the new worker installs in the background and then
  * WAITS (it doesn't take over by itself). This page then shows:
- *  - a popup: the toucan hopping in, a Belize Kriol headline (UPDATE_LINES, at random), Update now / Later. It opens by itself once per page
+ *  - a popup: the toucan hopping in, a Belize Kriol headline, Update now / Later. The headlines and RELEASE_ID live at the
+ *    top of app.js (window.appRelease): the first popup of a release shows its release line (lines[0]), then a random
+ *    line, never the same twice in a row (lastReleaseShown in localStorage; blocked storage = always the release line).
+ *    It opens by itself once per page
  *    load, and only at a calm moment: never over unsaved typing (the New draft, Settings, a product/customer edit
  *    form, the quote or invoice editor), another dialog, or a just-saved receipt (#/…/saved, about to be shared).
  *    Otherwise it opens at the next navigation that is calm. Settings > "Check for updates" opens it straight away.
@@ -22,6 +25,9 @@
  * Checks: on load, whenever the app comes back to the foreground (iOS resumes installed apps
  * without reloading), every 30 minutes while visible, and from Settings > "Check for updates".
  *
+ * What's new: the popup is drawn by the version a phone is running, so the release line also shows once as a toast at
+ * the top right after the app starts on a new release (whatsNew, called by app.js), never on a brand-new install.
+ *
  * Preview: opening the app with ?update-preview (or calling appUpdate.preview()) shows the popup and the chip with
  * no update, to look at them on a phone; "Update now" then only says it was a preview.
  */
@@ -34,15 +40,12 @@
   const UPDATED_KEY = 'resibobz.justUpdated';
   const UPDATED_WITHIN_MS = 2 * 60 * 1000;
   const BIRD = 'icons/favicon.svg';   // the toucan app icon (precached)
-  // The popup's headline, in Belize Kriol: one picked at random each time it opens, never the same twice in a row.
-  // The English line under it says the same plainly.
-  const UPDATE_LINES = Object.freeze([
-    '🦜 Di toucan bring sumting new! Tap ya',
-    '🔥 Fresh like hot Johnny cake! Tap fi reload',
-    '✨ Toucan Bill get ih glow-up! Tap ya',
-    '🛠️ Wi fix up lee bit. Tap fi reload',
-    '😌 No worry, yu receipts safe. Tap fi update',
-  ]);
+  // The popup's headlines (Belize Kriol; the English line under them says the same plainly) and the release they
+  // belong to: edited each release at the top of app.js (window.appRelease = { id, lines }).
+  // localStorage: the RELEASE_ID whose line this phone has seen (in the popup or the what's-new toast).
+  const RELEASE_KEY = 'resibobz.lastReleaseShown';
+  const WHATS_NEW_MS = 6000;
+  const release = () => window.appRelease;
 
   let updateReady = false;   // a new worker controls this page, which still runs the old code
   let accepted = false;      // the user tapped "Update now" in this tab
@@ -80,12 +83,52 @@
     location.reload();
   }
 
-  /** A random UPDATE_LINES line, never the one shown last. */
+  /** The RELEASE_ID this phone has seen, '' if none, or null when localStorage can't be read. */
+  function seenRelease() {
+    try { return localStorage.getItem(RELEASE_KEY) || ''; } catch (e) { return null; }
+  }
+  function markSeen() {
+    try { localStorage.setItem(RELEASE_KEY, release().id); } catch (e) { /* blocked: nothing to remember */ }
+  }
+
+  /**
+   * The headline: the release line (lines[0]) the first time this release shows it, or always when localStorage is
+   * blocked; otherwise a random line, never the one shown last.
+   */
   function pickLine() {
-    let i = Math.floor(Math.random() * UPDATE_LINES.length);
-    if (i === lastLine) i = (i + 1) % UPDATE_LINES.length;
+    const { id, lines } = release();
+    if (seenRelease() !== id) {
+      if (!isPreview) markSeen();   // a preview (?update-preview) never uses up the release line
+      lastLine = 0;
+      return lines[0];
+    }
+    let i = Math.floor(Math.random() * lines.length);
+    if (i === lastLine) i = (i + 1) % lines.length;
     lastLine = i;
-    return UPDATE_LINES[i];
+    return lines[i];
+  }
+
+  /**
+   * Once per release, when the app starts on it: the release line as a toast at the top (a tap or 6 seconds closes
+   * it), as the popup that brought the update came from the old version. A brand-new install (no receipts, invoices
+   * or quotes) gets no toast; its release is just marked as seen. Blocked localStorage: no toast (it can't remember).
+   */
+  async function whatsNew() {
+    const seen = seenRelease();
+    if (seen === null || seen === release().id) return;
+    let hasDocs = false;
+    try {
+      const [receipts, quotes] = await Promise.all([db.count('receipts'), db.count('quotes')]);
+      hasDocs = receipts + quotes > 0;
+    } catch (e) { return; }   // storage unavailable: try again next start
+    markSeen();
+    if (!hasDocs) return;
+    const toast = h('div', { class: 'whats-new', role: 'status', 'aria-live': 'polite' });
+    toast.textContent = release().lines[0];   // fixed text from app.js; the \n shows as a line break (white-space: pre-line)
+    const close = () => toast.remove();
+    toast.addEventListener('click', close);
+    setTimeout(close, WHATS_NEW_MS);
+    document.body.append(toast);
   }
 
   function buildPopup() {
@@ -293,5 +336,5 @@
     else openPopup();
   }
 
-  window.appUpdate = { register, onNavigate, check, version, preview, LINES: UPDATE_LINES };
+  window.appUpdate = { register, onNavigate, check, version, preview, whatsNew, RELEASE_KEY, get LINES() { return release().lines; } };
 })();
