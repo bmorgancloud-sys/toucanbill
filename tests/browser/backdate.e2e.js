@@ -219,3 +219,59 @@ test('near midnight: 11:50 PM in Belize, back-dated to yesterday, saves as yeste
     await late.close();
   }
 });
+
+// ---- Step 2: invoices and payments ----
+test('a back-dated invoice: due date follows the sale date, saves overdue, and the down payment carries the sale date', async () => {
+  await openNew();
+  await evaluate(`document.getElementById('kind-invoice').click(); true`);
+  await waitFor(`!!document.querySelector('.btn-invoice') && !!document.getElementById('sale-date')`, 'invoice mode');
+  const due = () => evaluate(`(() => { const i = [...document.querySelectorAll('.field label')].find((l) => l.textContent.trim() === 'Due date').control;
+    return { value: i.value, min: i.min, heading: document.querySelector('.down-payment h3').textContent }; })()`);
+  assert.equal((await due()).value, await evaluate(`calc.defaultDueDate(new Date())`), 'today + 14 by default');
+  assert.equal((await due()).heading, 'Down payment today');
+  const day = await dayAgo(20);
+  await pickDay(day);
+  const d = await due();
+  assert.equal(d.value, await evaluate(`calc.defaultDueDate(filter.parseDay(${JSON.stringify(day)}))`), 'sale date + 14');
+  assert.equal(d.min, day);
+  assert.equal(d.heading, 'Down payment on ' + await evaluate(`receipt.formatDay(${JSON.stringify(day)})`));
+  await setField('Name', 'Test Customer B');
+  await setField('Amount paid now ($)', '5');
+  await fillAndSave('Test Product D', '30', 'Save invoice');
+  await waitFor(`/^#\\/invoice\\/\\d+/.test(location.hash) && !!document.getElementById('record-payment')`, 'invoice screen', 10000);
+  const inv = await evaluate(`db.getAll('receipts').then((a) => a[a.length - 1])`);
+  assert.equal(await evaluate(`receipt.localDay(new Date(${JSON.stringify(inv.date)}))`), day);
+  assert.equal(inv.dueDate, d.value);
+  assert.equal(inv.payments[0].date, day, 'down payment on the sale date');
+  assert.equal(await evaluate(`calc.status(${JSON.stringify(inv)})`), 'overdue', 'sale + 14 already past: overdue straight away');
+
+  // Record payment: today by default; the earliest day is the invoice date; a day before it is an inline error.
+  const form = await evaluate(`(() => { const i = [...document.querySelectorAll('#record-payment .field label')].find((l) => l.textContent.trim() === 'Date paid').control;
+    return { value: i.value, min: i.min, max: i.max }; })()`);
+  assert.deepEqual(form, { value: await dayAgo(0), min: day, max: await dayAgo(0) });
+  await evaluate(`(() => { const i = [...document.querySelectorAll('#record-payment .field label')].find((l) => l.textContent.trim() === 'Date paid').control;
+    i.value = ${JSON.stringify(await dayAgo(21))}; i.dispatchEvent(new Event('change', { bubbles: true }));
+    const a = [...document.querySelectorAll('#record-payment .field label')].find((l) => l.textContent.trim() === 'Amount ($)').control;
+    a.value = '1'; a.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#record-payment button[type=submit]').click(); return true; })()`);
+  await waitFor(`[...document.querySelectorAll('#record-payment .field-error')].some((e) => !e.hidden && /before the invoice/.test(e.textContent))`, 'inline date error');
+  assert.equal((await evaluate(`db.get('receipts', ${inv.id})`)).payments.length, 1, 'nothing saved');
+  // A back-dated payment inside the range saves with that date.
+  await evaluate(`(() => { const i = [...document.querySelectorAll('#record-payment .field label')].find((l) => l.textContent.trim() === 'Date paid').control;
+    i.value = ${JSON.stringify(await dayAgo(2))}; i.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#record-payment button[type=submit]').click(); return true; })()`);
+  await waitFor(`db.get('receipts', ${inv.id}).then((r) => r.payments.length === 2)`, 'payment saved', 10000);
+  assert.equal((await evaluate(`db.get('receipts', ${inv.id})`)).payments[1].date, await dayAgo(2));
+});
+
+test('a due date changed by hand stays put when the sale date changes', async () => {
+  await openNew();
+  await evaluate(`document.getElementById('kind-invoice').click(); true`);
+  await waitFor(`!!document.querySelector('.btn-invoice')`, 'invoice mode');
+  const handDue = await dayAgo(-30);
+  await evaluate(`(() => { const i = [...document.querySelectorAll('.field label')].find((l) => l.textContent.trim() === 'Due date').control;
+    i.value = ${JSON.stringify(handDue)}; i.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await pickDay(await dayAgo(10));
+  assert.equal(await evaluate(`[...document.querySelectorAll('.field label')].find((l) => l.textContent.trim() === 'Due date').control.value`), handDue);
+  await evaluate(`document.querySelector('.date-reset').click(); document.getElementById('kind-receipt').click(); true`);
+});

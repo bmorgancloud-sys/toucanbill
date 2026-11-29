@@ -127,7 +127,9 @@
   /** Record payment: amount (defaults to the balance), method, date, note. Shown while something is owed. */
   function recordCard(inv, redraw) {
     const owed = calc.balance(inv);
-    const today = filter.dayString(new Date());
+    // Today by default; back-dating up to 60 days, never before the invoice date (calc.paymentDayLimits).
+    const limits = calc.paymentDayLimits(inv, new Date());
+    const today = limits.max;
     const amount = h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: money.centsToInput(owed), maxlength: 14, autocomplete: 'off' });
     let method = 'cash';
     const methods = h('fieldset', { class: 'segmented' },
@@ -137,7 +139,7 @@
           onchange: () => { method = m.id; } }),
         h('label', { for: 'record-' + m.id }, m.label),
       ]));
-    const date = h('input', { type: 'date', value: today, min: calc.invoiceDay(inv), max: today });
+    const date = h('input', { type: 'date', value: today, min: limits.min, max: today });
     const note = h('input', { type: 'text', maxlength: 200, autocomplete: 'off', placeholder: 'Optional' });
     const formErr = h('p', { class: 'field-error', hidden: true, role: 'alert' });
     const save = h('button', { type: 'submit', class: 'btn btn-block btn-invoice' }, 'Save payment');

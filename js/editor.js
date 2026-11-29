@@ -300,14 +300,27 @@
       },
     }, '+ Add item');
 
+    // ---- The document's date: a new one's sale date (the Date row, '' = today); an edit keeps its own date ----
+    /** Local "YYYY-MM-DD" of the invoice date as it stands (an out-of-range sale date falls back to today). */
+    function invoiceDayNow() {
+      if (editing) return filter.dayString(new Date(invoiceDate));
+      const now = new Date();
+      return draft.saleDay && !receipt.saleDayError(draft.saleDay, now) ? draft.saleDay : filter.dayString(now);
+    }
+    const saleDate = () => filter.parseDay(invoiceDayNow());
+
     // ---- Receipt: payment method / Quote: valid until + notes / Invoice: due date, notes, down payment ----
     let extraSection;
     let validUntil = null;
     let dueDate = null;
     let downAmount = null;
+    let downHeading = null;
     if (isInvoice) {
-      dueDate = h('input', { type: 'date', value: draft.dueDate, required: true, min: filter.dayString(new Date(invoiceDate)) });
-      const onDue = () => { draft.dueDate = dueDate.value; setError(dueDate, ''); };
+      // A new invoice's due date follows its sale date (sale date + 14 days) until the user changes it (dueTouched).
+      // A sale date long enough ago gives a due date already past: the invoice then saves as overdue, which is right.
+      if (!editing && !draft.dueTouched) draft.dueDate = calc.defaultDueDate(saleDate());
+      dueDate = h('input', { type: 'date', value: draft.dueDate, required: true, min: invoiceDayNow() });
+      const onDue = () => { draft.dueDate = dueDate.value; draft.dueTouched = true; setError(dueDate, ''); };
       dueDate.addEventListener('input', onDue);
       dueDate.addEventListener('change', onDue);
       const notes = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'e.g. Please pay by bank transfer' });
@@ -317,8 +330,9 @@
       if (!editing) {
         downAmount = h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: draft.downAmount, placeholder: '0.00', maxlength: 14, autocomplete: 'off' });
         downAmount.addEventListener('input', () => { draft.downAmount = downAmount.value; setError(downAmount, ''); });
+        downHeading = h('h3', null, 'Down payment today');
         down = h('div', { class: 'down-payment' },
-          h('h3', null, 'Down payment today'),
+          downHeading,
           h('p', { class: 'field-hint' }, 'Optional. Leave blank for a credit sale with nothing paid yet.'),
           field('Amount paid now ($)', downAmount),
           h('fieldset', { class: 'segmented' },
@@ -410,6 +424,16 @@
           monthNote.replaceChildren('This adds to ', h('strong', null, month), "'s GST total. If you've already filed "
             + month + ', you may need to amend it.');
         }
+        // Invoice: the due date follows the sale date until changed by hand; it can't be before the sale date.
+        if (dueDate) {
+          if (!dateError && !draft.dueTouched) {
+            draft.dueDate = calc.defaultDueDate(saleDate());
+            dueDate.value = draft.dueDate;
+            setError(dueDate, '');
+          }
+          dueDate.min = invoiceDayNow();
+        }
+        if (downHeading) downHeading.textContent = day && !dateError ? 'Down payment on ' + receipt.formatDay(day) : 'Down payment today';
         refreshSave();
       };
       const onPick = () => setDay(dateInput.value);
@@ -468,7 +492,7 @@
       }
       let downPayment = null;
       if (isInvoice) {
-        const dueErr = calc.validateDueDate(invoiceDate, draft.dueDate);
+        const dueErr = calc.validateDueDate(saleDate(), draft.dueDate);
         setError(dueDate, dueErr || '');
         if (dueErr && !firstBad) firstBad = dueDate;
         if (downAmount) {
@@ -478,10 +502,11 @@
           if (!msg && a.cents && parsed.length === candidates.length) {
             let totalCents = null;
             try { totalCents = money.calcTotals(parsed, rateBp).totalCents; } catch { /* too large: the item says so */ }
+            // The down payment is dated on the invoice's sale date (receipt.buildInvoice), like the invoice itself.
             const now = new Date();
-            const pay = { amountCents: a.cents, method: draft.downMethod, date: filter.dayString(now) };
+            const pay = { amountCents: a.cents, method: draft.downMethod, date: invoiceDayNow() };
             const problem = totalCents === null ? null
-              : calc.paymentProblem({ kind: 'invoice', totalCents, payments: [], date: now.toISOString() }, pay, now, { downPayment: true });
+              : calc.paymentProblem({ kind: 'invoice', totalCents, payments: [], date: receipt.saleDateIso(draft.saleDay, now) }, pay, now, { downPayment: true });
             if (problem) msg = problem.message;
             else downPayment = { amountCents: a.cents, method: draft.downMethod };
           }

@@ -188,7 +188,8 @@
 
   /**
    * Build an invoice (a credit sale) without id/number: the receipt snapshot (type 'receipt') with kind 'invoice',
-   * no payment method, a due date, notes, and the down payment (if any) as its first payment, dated today.
+   * no payment method, a due date, notes, and the down payment (if any) as its first payment, dated on the invoice's
+   * sale date (the deposit was taken at the sale; today unless back-dated). `at` is still when it was entered.
    * input = { customer, lines, dueDate, notes, downPayment: { amountCents, method } | null }
    * db.js gives the down payment its reference ("INV-0042-P1") once the invoice has its number, and refuses
    * the invoice unless calc.validateInvoice passes.
@@ -198,7 +199,7 @@
     delete r.paymentMethod;
     const dp = input.downPayment;
     const payments = dp
-      ? [{ ref: '', date: localDay(now), amountCents: dp.amountCents, method: dp.method, note: 'Down payment', at: r.createdAt }]
+      ? [{ ref: '', date: localDay(new Date(r.date)), amountCents: dp.amountCents, method: dp.method, note: 'Down payment', at: r.createdAt }]
       : [];
     return { ...r, kind: 'invoice', dueDate: input.dueDate, notes: String(input.notes || '').trim(), payments, history: [] };
   }

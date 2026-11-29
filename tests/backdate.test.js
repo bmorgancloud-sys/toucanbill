@@ -98,3 +98,44 @@ test('invoices and quotes take the sale date; editing a quote keeps its own date
   assert.equal(edited.date, q.date);
   assert.equal(edited.createdAt, q.createdAt);
 });
+
+// ---- Step 2: invoices and payments ----
+const calc = require('../js/calc.js');
+
+test('a back-dated invoice: due date default = sale date + 14; the down payment carries the sale date', () => {
+  // The editor sets dueDate = calc.defaultDueDate(sale date); 40 days ago + 14 is already past, so it is overdue.
+  const sale = new Date(2026, 9, 20);                   // 20 Oct 2026
+  assert.equal(calc.defaultDueDate(sale), '2026-11-03');
+  const inv = r.buildInvoice(input({ saleDay: '2026-10-20', dueDate: calc.defaultDueDate(sale), paymentMethod: undefined,
+    downPayment: { amountCents: 100, method: 'cash' } }), settings, NOW);
+  assert.equal(dayOf(inv.date), '2026-10-20');
+  assert.equal(inv.payments[0].date, '2026-10-20', 'down payment on the sale date');
+  assert.equal(inv.payments[0].at, NOW.toISOString(), 'at = when entered');
+  assert.equal(calc.validateInvoice(inv), null);
+  assert.equal(calc.status(inv, NOW), 'overdue');
+  // Not back-dated: the down payment is today, as before.
+  const today = r.buildInvoice(input({ dueDate: '2026-12-13', paymentMethod: undefined, downPayment: { amountCents: 100, method: 'card' } }), settings, NOW);
+  assert.equal(today.payments[0].date, '2026-11-29');
+});
+
+test('Record payment: today by default, back-dated up to 60 days, never before the invoice or in the future', () => {
+  const inv = r.buildInvoice(input({ saleDay: '2026-11-10', dueDate: '2026-11-24', paymentMethod: undefined }), settings, NOW);
+  assert.deepEqual(calc.paymentDayLimits(inv, NOW), { min: '2026-11-10', max: '2026-11-29' });
+  const pay = (date) => calc.paymentProblem(inv, { amountCents: 100, method: 'cash', date }, NOW);
+  assert.equal(pay('2026-11-29'), null);
+  assert.equal(pay('2026-11-10'), null);
+  assert.match(pay('2026-11-09').message, /before the invoice/);
+  assert.equal(pay('2026-11-09').field, 'date');
+  assert.match(pay('2026-11-30').message, /future/);
+  assert.throws(() => calc.addPayment(inv, { amountCents: 100, method: 'cash', date: '2026-11-09' }, NOW), /before the invoice/);
+  // An invoice older than 60 days (saved long ago): payments can still go back 60 days, no further.
+  const old = { ...inv, date: new Date(2026, 6, 1, 12).toISOString() };
+  assert.deepEqual(calc.paymentDayLimits(old, NOW), { min: '2026-09-30', max: '2026-11-29' });
+  const p = calc.paymentProblem(old, { amountCents: 100, method: 'cash', date: '2026-09-29' }, NOW);
+  assert.equal(p.field, 'date');
+  assert.match(p.message, /up to 60 days/);
+  assert.equal(calc.paymentProblem(old, { amountCents: 100, method: 'cash', date: '2026-09-30' }, NOW), null);
+  // Saved payments older than that stay valid (validateInvoice has no 60-day limit), so old data and backups still load.
+  const withOld = { ...old, payments: [{ ref: 'INV-0001-P1', date: '2026-07-15', amountCents: 100, method: 'cash', note: '', at: 'x' }], number: 'INV-0001' };
+  assert.equal(calc.validateInvoice(withOld), null);
+});

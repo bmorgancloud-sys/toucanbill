@@ -403,6 +403,11 @@ optional `input.saleDay` and throws on a bad one.
   receipts start on today, and New goes back to Today after a save. Out of range: inline error, Save disabled. GST on +
   earlier month (receipts and invoices, not quotes): "This adds to October's GST total…" above Save. Edits (quote edit,
   invoice edit) have no Date row and keep the record's own date. `tests/browser/backdate.e2e.js` (incl. 11:50 PM Belize).
+- **Step 2, invoices:** a new invoice's due date follows the sale date (`calc.defaultDueDate(sale date)`, never before
+  it) until changed by hand (`draft.dueTouched`); sale + 14 already past = overdue at once. The down payment is dated
+  on the sale date (`buildInvoice`; `at` is still when entered; heading "Down payment on <date>" when back-dated).
+  Record payment: today by default, `calc.paymentDayLimits` = the later of the invoice date and today − 60 days, to
+  today; `paymentProblem` refuses older dates for NEW payments only (`validateInvoice`, used on import, has no limit).
 
 ## Quotes
 
