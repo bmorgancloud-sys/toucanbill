@@ -142,7 +142,9 @@ test('a phone on the live version updates: every old receipt, quote, customer an
   assert.equal(await evaluate('db.DB_VERSION'), 2, 'no database upgrade was needed');
 
   // Nothing stored changed, and every old receipt reads as a paid receipt.
-  assert.deepEqual(await snapshot(), before, 'IndexedDB rows, schema and localStorage are identical after the update');
+  const after = await snapshot();
+  assert.deepEqual(harness.withoutGstSetting(after), before, 'IndexedDB rows, schema and localStorage are identical after the update');
+  assert.equal(harness.gstSetting(after), true, 'the only new row: Charge GST on, as these receipts charged GST');
   const read = await asRead();
   assert.deepEqual(read.map((r) => r[0]), ['INV-0001', 'INV-0002', 'INV-0003', 'INV-0004']);
   for (const [number, kind, paidInFull, owed, status] of read) {
@@ -163,7 +165,9 @@ test('a phone on the live version updates: every old receipt, quote, customer an
   const summaryText = await evaluate(`(() => { const d = backup.parse(${JSON.stringify(format2)}); return d.schemaVersion + ' ' + backup.summary(d); })()`);
   assert.match(summaryText, /^2 4 receipts, 4 quotes, 2 products, 2 customers, exported /);
   await evaluate(`backup.restore(backup.parse(${JSON.stringify(format2)})).then(() => true)`);
-  assert.deepEqual(await snapshot(), before, 're-imported in the new version: the same rows');
+  const reimported = await snapshot();
+  assert.deepEqual(harness.withoutGstSetting(reimported), before, 're-imported in the new version: the same rows');
+  assert.equal(harness.gstSetting(reimported), true, 'a format 2 file has no Charge GST: on, from its GST receipts');
   assert.deepEqual((await asRead()).map((r) => r[4]), ['paid', 'void', 'paid', 'paid']);
   assert.deepEqual(await problems(), []);
 });

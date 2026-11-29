@@ -2,9 +2,9 @@
  * backup.js: backup file format, validation, summary and counter maths.
  * The pure functions are unit-tested (tests/backup.test.js); collect()/restore() use db.js.
  *
- * Backup file (JSON), schemaVersion 3 (the app's messages call it "format"):
+ * Backup file (JSON), schemaVersion 4 (the app's messages call it "format"):
  * {
- *   app: "ResiboBZ", schemaVersion: 3, exportedAt: ISO string,
+ *   app: "ResiboBZ", schemaVersion: 4, exportedAt: ISO string,
  *   settings: { business, logo, gstRateBp, receiptPrefix, ... },   // no counters, no lastBackupAt
  *   counters: { receipt: 12, quote: 0 },                            // last number issued (invoices share `receipt`)
  *   products: [...], customers: [...], receipts: [...], quotes: [...]   // records with their ids
@@ -15,6 +15,9 @@
  *     cancelledAt / convertedAt+receiptId; receipts made from a quote carry quoteId + quoteNumber.
  *   3 (invoices): `receipts` may hold invoices (kind 'invoice', dueDate, notes, payments, history; js/receipt.js),
  *     each checked with calc.validateInvoice. Records without `kind` (all of format 1 and 2) are paid receipts.
+ *   4 (Charge GST setting): settings may hold gstEnabled (boolean); receipts, invoices and quotes saved with GST off
+ *     carry gstOff: true (rate 0, no GST or TIN shown). A file without gstEnabled (any format) gets it on import:
+ *     on if any record charged GST (receipt.gstUsed), otherwise off (db.replaceAll).
  * Import replaces ALL data in one IndexedDB transaction (db.replaceAll), so a bad file or a
  * failure part-way leaves the existing data untouched.
  */
@@ -26,8 +29,8 @@
   // also accepted, in case a later version writes it.
   const APP = 'ResiboBZ';
   const APP_NAMES = [APP, 'Toucan Bill'];
-  const SCHEMA_VERSION = 3;
-  const SUPPORTED_VERSIONS = [1, 2, 3];
+  const SCHEMA_VERSION = 4;
+  const SUPPORTED_VERSIONS = [1, 2, 3, 4];
   const calc = typeof module !== 'undefined' && module.exports ? require('./calc.js') : root.calc;
   const COUNTER_TYPES = ['receipt', 'quote'];
   const LIST_KEYS = ['products', 'customers', 'receipts', 'quotes'];
@@ -98,6 +101,7 @@
     }
     if ('numberPadding' in s && !(isInt(s.numberPadding) && s.numberPadding >= 1 && s.numberPadding <= 10)) fail('Number padding is damaged.');
     if ('autoSaveContacts' in s && typeof s.autoSaveContacts !== 'boolean') fail('Auto-save setting is damaged.');
+    if ('gstEnabled' in s && typeof s.gstEnabled !== 'boolean') fail('The Charge GST setting is damaged.');
     if ('pageSize' in s && !['letter', 'a4'].includes(s.pageSize)) fail('PDF page size is damaged.');
     if ('paymentInstructions' in s && !isStr(s.paymentInstructions)) fail('Payment instructions are damaged.');
     if ('logo' in s && s.logo !== null
@@ -125,6 +129,7 @@
       numbers.add(r.number);
       if (!isStr(r.date) || isNaN(new Date(r.date))) fail(what + ' ' + r.number + ' has a damaged date.');
       if (!Array.isArray(r.lines) || !isObj(r.customer)) fail(what + ' ' + r.number + ' is damaged.');
+      if ('gstOff' in r && r.gstOff !== true) fail(what + ' ' + r.number + ' is damaged.');
       for (const k of ['subtotalCents', 'gstCents', 'totalCents']) {
         if (!isInt(r[k])) fail(what + ' ' + r.number + ' has a damaged amount.');
       }

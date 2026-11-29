@@ -28,7 +28,7 @@ function dump() {
 test('build: header, settings without counters or device keys, counters section', () => {
   const b = backup.build(dump(), NOW);
   assert.equal(b.app, 'ResiboBZ');
-  assert.equal(b.schemaVersion, 3);
+  assert.equal(b.schemaVersion, 4);
   assert.equal(b.exportedAt, NOW.toISOString());
   assert.deepEqual(b.counters, { receipt: 3, quote: 0 });
   assert.equal(b.settings.logo.dataUrl, 'data:image/png;base64,iVBOR');
@@ -156,7 +156,7 @@ test('format 3 round trip keeps invoices, their payments and history; summary co
   d.settings.counter_receipt = 4;
   d.receipts.push(invoiceDoc(4, 'INV-0004'));
   const file = backup.build(d, NOW);
-  assert.equal(file.schemaVersion, 3);
+  assert.equal(file.schemaVersion, 4);
   const b = backup.parse(JSON.stringify(file));
   assert.deepEqual(b.receipts, d.receipts);
   const inv = b.receipts[3];

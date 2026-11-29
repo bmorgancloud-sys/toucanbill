@@ -17,17 +17,18 @@
     return h('tr', cls ? { class: cls } : null, h('th', null, label), h('td', null, value));
   }
 
-  function totalsCard(s) {
+  // gst false (Charge GST off and no GST that day): just the counts and the Total.
+  function totalsCard(s, gst = true) {
     const invoices = s.drawer.invoiceCount;
     return h('section', { class: 'card' },
       h('h2', null, 'Sales'),
       h('table', { class: 'totals' }, h('tbody', null,
         row('Receipts', String(s.count - invoices)),
         invoices ? row('Invoices', String(invoices)) : null,
-        row('Subtotal (excl. GST)', fmt(s.subtotalCents)),
-        s.zeroRatedCents ? row('of which zero-rated / exempt', fmt(s.zeroRatedCents)) : null,
-        s.byRate.length > 1 ? s.byRate.map((x) => row('GST at ' + money.formatRate(x.gstRateBp) + '%', fmt(x.gstCents))) : null,
-        row('GST collected', fmt(s.gstCents)),
+        gst ? row('Subtotal (excl. GST)', fmt(s.subtotalCents)) : null,
+        gst && s.zeroRatedCents ? row('of which zero-rated / exempt', fmt(s.zeroRatedCents)) : null,
+        gst && s.byRate.length > 1 ? s.byRate.map((x) => row('GST at ' + money.formatRate(x.gstRateBp) + '%', fmt(x.gstCents))) : null,
+        gst ? row('GST collected', fmt(s.gstCents)) : null,
         row('Total (BZD)', h('span', { class: 'total-value' }, fmt(s.totalCents)), 'grand'))));
   }
 
@@ -113,7 +114,7 @@
     const body = h('div', { class: 'summary-body' });
     el.append(h('div', { class: 'filters' }, ui.field('Date', dateInput)), body);
 
-    const [all, business] = await Promise.all([db.getAll('receipts'), db.getSetting('business')]);
+    const [all, business, gstEnabled] = await Promise.all([db.getAll('receipts'), db.getSetting('business'), db.getSetting('gstEnabled')]);
     let seq = 0;
 
     async function show() {
@@ -125,18 +126,19 @@
         return;
       }
       const name = business && business.name;
+      const gst = pdf.summaryShowsGst(s, { gstEnabled });
       const receipts = s.count - d.invoiceCount;
       const share = detail.sharePanel(null, {
         shareTitle: 'Daily summary ' + receipt.formatDay(day),
         shareText: (name ? name + ' · ' : '') + 'Daily summary ' + receipt.formatDay(day) + ': ' + plural(receipts, 'receipt') + ', '
           + (d.invoiceCount ? plural(d.invoiceCount, 'invoice') + ', ' : '') + 'total ' + fmt(s.totalCents)
           + (summary.involvesInvoices(d) ? ', money in ' + fmt(d.drawerCents) : ''),
-        waText: summary.summaryText(s, name),
+        waText: summary.summaryText(s, name, { gst }),
         fileName: summary.pdfFileName(s),
         makeBlob: () => pdf.summaryBlob(s),
       });
       body.replaceChildren(...[
-        totalsCard(s),
+        totalsCard(s, gst),
         paymentCard(s),
         h('div', { class: 'form-actions' }, share.nodes),
         s.count ? receiptsCard(s) : null,

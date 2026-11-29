@@ -51,7 +51,8 @@
    *   count, subtotalCents, taxableCents, zeroRatedCents, gstCents, totalCents,
    *   byPayment: [{ id, label, count, totalCents }]   receipts only (an invoice's money is in drawer().byMethod):
    *              cash, card, transfer always (in that order), then any other method,
-   *   byRate:    [{ gstRateBp, taxableCents, gstCents }]  standard-rated sales per GST rate, lowest rate first,
+   *   byRate:    [{ gstRateBp, taxableCents, gstCents }]  standard-rated sales per GST rate, lowest rate first
+   *              (records saved with Charge GST off, gstOff, are left out: they charged no GST),
    *   receipts:  the counted receipts, oldest first,
    *   excluded:  { voided, cancelled }  receipts in range that were left out (quotes are not counted here)
    * }
@@ -89,7 +90,8 @@
         pay.totalCents += r.totalCents;
       }
 
-      if (r.taxableCents) {
+      // Saved with Charge GST off (rate 0, no GST): not a GST rate, so no "GST at 0%" row. Its sales are in the totals.
+      if (r.taxableCents && !r.gstOff) {
         let rate = out.byRate.find((x) => x.gstRateBp === r.gstRateBp);
         if (!rate) {
           rate = { gstRateBp: r.gstRateBp, taxableCents: 0, gstCents: 0 };
@@ -173,7 +175,8 @@
   }
 
   /** Plain-text version for WhatsApp / share text. */
-  function summaryText(s, businessName) {
+  // gst false (Charge GST off and no GST that day, pdf.summaryShowsGst): no Subtotal/GST lines.
+  function summaryText(s, businessName, { gst = true } = {}) {
     const fmt = money.formatCents;
     const out = [];
     if (businessName) out.push(businessName);
@@ -181,8 +184,10 @@
     out.push('Daily summary ' + receipt.formatDay(s.day), '');
     out.push('Receipts: ' + (s.count - d.invoiceCount));
     if (d.invoiceCount) out.push('Invoices: ' + d.invoiceCount);
-    out.push('Subtotal (excl. GST): ' + fmt(s.subtotalCents));
-    out.push('GST collected: ' + fmt(s.gstCents));
+    if (gst) {
+      out.push('Subtotal (excl. GST): ' + fmt(s.subtotalCents));
+      out.push('GST collected: ' + fmt(s.gstCents));
+    }
     out.push('Total: BZD ' + fmt(s.totalCents), '');
     if (involvesInvoices(d)) {
       out.push('On credit (not in the drawer): ' + fmt(d.onCreditCents));

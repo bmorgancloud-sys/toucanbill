@@ -33,8 +33,11 @@
       mode: 'quote',
       saveLabel: 'Save quote',
       docWord: 'Quote',
+      // An edit keeps the quote's own GST on/off (the rate still refreshes to Settings when on, as before).
+      gst: isNew ? undefined : { on: receipt.showsGst(existing) },
       save: async (input, settings) => {
         const now = new Date();
+        if (!isNew) settings = { ...settings, gstEnabled: receipt.showsGst(existing) };
         const saved = isNew
           ? await db.saveNewDocument('quote', quote.buildQuote(input, settings, now))
           : await db.updateQuote(quote.buildQuote(input, settings, now, existing));

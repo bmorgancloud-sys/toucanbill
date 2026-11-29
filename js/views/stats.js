@@ -297,9 +297,9 @@
     const view = h('div', { class: 'stats-view' });
     el.append(view);
 
-    const [all, products, customers, quotes, business, instructions] = await Promise.all([
+    const [all, products, customers, quotes, business, instructions, gstEnabled] = await Promise.all([
       db.getAll('receipts'), db.getAll('products'), db.getAll('customers'), db.getAll('quotes'), db.getSetting('business'),
-      db.getSetting('paymentInstructions')]);
+      db.getSetting('paymentInstructions'), db.getSetting('gstEnabled')]);
     const dbMs = performance.now() - t0;
     const counted = all.filter(summary.counts);
     if (!counted.length) {
@@ -317,7 +317,8 @@
       view.append(statsUi.owedTile(calc.owedSummary(invoices, now), groups.reduce((n, g) => n + g.count, 0), groups.length),
         paymentsDueCard(groups, business && business.name, instructions));
     }
-    view.append(gstCard(all), h('h2', { class: 'stats-heading' }, 'Trends'));
+    // Monthly GST summary: only while Settings > Charge GST is on.
+    view.append(db.gstOn({ gstEnabled }) ? gstCard(all) : null, h('h2', { class: 'stats-heading' }, 'Trends'));
     if (counted.length < stats.MIN_RECEIPTS) {
       view.append(statsUi.emptyState({ have: counted.length }));
       logTiming(t0, dbMs, all.length);

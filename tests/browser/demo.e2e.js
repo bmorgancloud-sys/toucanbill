@@ -149,7 +149,10 @@ test('a phone on the live version, with the old sample data loaded, updates and 
     'reload into the new version', 15000);
   assert.equal(await evaluate('appUpdate.version()'), NEW_CACHE);
   assert.equal(await evaluate('db.DB_NAME'), 'resibobz');
-  assert.deepEqual(await snapshot('resibobz'), mine, 'IndexedDB rows, schema and localStorage are identical after the update');
+  const updated = await snapshot('resibobz');
+  assert.deepEqual(harness.withoutGstSetting(updated), mine, 'IndexedDB rows, schema and localStorage are identical after the update');
+  assert.equal(harness.gstSetting(updated), true, 'the only new row: Charge GST on, as the sample receipts charged GST');
+  mine = updated;   // from here on the real data includes that row
   assert.deepEqual(await evaluate('caches.keys()'), [NEW_CACHE]);
   assert.equal(await evaluate(`!!document.querySelector('.demo-bar')`), false, 'no demo bar on the real data');
   assert.deepEqual(await problems(), []);
