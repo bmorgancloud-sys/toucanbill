@@ -3,7 +3,7 @@
  *
  * Saved receipt record:
  * {
- *   id, number, type: 'receipt', date, createdAt,          // ISO strings
+ *   id, number, type: 'receipt', date, createdAt,          // ISO strings: date = the sale date, createdAt = when entered
  *   customer: { name, phone, tin, address },               // tin/address: '' or missing on older receipts
  *   paymentMethod: 'cash' | 'card' | 'transfer',
  *   lines: [{ description, qtyMilli, unitCents, zeroRated, netCents, gstCents }],
@@ -14,6 +14,10 @@
  *   voided?, voidedAt?, voidReason?,                        // set by db.voidReceipt; receipts are never deleted
  *   quoteId?, quoteNumber?                                  // set by db.saveConvertedReceipt when made from a quote
  * }
+ * Back-dating (from backdate-v1): New can set the sale date up to MAX_BACKDATE_DAYS back, never in the future. A
+ * back-dated record's `date` is that local day at 12:00 noon (as far from midnight as possible, so it never shifts a
+ * day) and `createdAt` stays the moment it was entered. isBackdated(r) compares their LOCAL days, so every older
+ * record (createdAt === date, or no createdAt) reads as not back-dated without being rewritten. No new field.
  * Quotes share this shape (minus paymentMethod, plus validUntil/notes/status fields): see js/quote.js.
  * A voided receipt keeps its number (never reused), shows VOID on screen and in the PDF,
  * and is left out of all totals (filter.summarize).
@@ -64,11 +68,73 @@
     return formatDate(iso) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
   }
 
+  /** Local "YYYY-MM-DD" of a Date (receipt.js loads before filter.js). */
+  const localDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+  /** "2026-11-20" -> local midnight Date, or null (also for impossible days like 2026-02-31). */
+  function parseLocalDay(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]) ? d : null;
+  }
+
+  const MAX_BACKDATE_DAYS = 60;
+
+  /** The sale dates New allows: { min, max } as local "YYYY-MM-DD" (today - 60 days to today). */
+  function saleDayLimits(now = new Date()) {
+    const min = new Date(now.getFullYear(), now.getMonth(), now.getDate() - MAX_BACKDATE_DAYS);
+    return { min: localDay(min), max: localDay(now) };
+  }
+
+  /** '' if `day` ('' = today) is an allowed sale date, else the message to show under the Date row. */
+  function saleDayError(day, now = new Date()) {
+    if (!day) return '';
+    if (!parseLocalDay(day)) return 'Pick the date of the sale.';
+    const { min, max } = saleDayLimits(now);
+    if (day > max) return "The sale date can't be in the future.";
+    if (day < min) return 'You can back-date up to ' + MAX_BACKDATE_DAYS + ' days (back to ' + formatDay(min) + ').';
+    return '';
+  }
+
+  /** The stored `date` for sale day `day`: today ('' or today's day) is the real moment; an earlier day is local noon. */
+  function saleDateIso(day, now = new Date()) {
+    if (!day || day === localDay(now)) return now.toISOString();
+    const d = parseLocalDay(day);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).toISOString();
+  }
+
+  /** True if r was entered on a later local day than its sale date. Older records (createdAt === date) never are. */
+  function isBackdated(r) {
+    if (!r || !r.createdAt || !r.date) return false;
+    const c = new Date(r.createdAt);
+    const d = new Date(r.date);
+    if (isNaN(c) || isNaN(d)) return false;
+    return localDay(c) !== localDay(d);
+  }
+
+  /** Sale day `day` is in an earlier calendar month than today (local). */
+  function inEarlierMonth(day, now = new Date()) {
+    return !!parseLocalDay(day) && day.slice(0, 7) < localDay(now).slice(0, 7);
+  }
+
+  /** "2026-10-14" -> "October" ("December 2025" when it is not this year). */
+  function monthName(day, now = new Date()) {
+    const d = parseLocalDay(day);
+    if (!d) return '';
+    const name = d.toLocaleDateString('en-GB', { month: 'long' });
+    return d.getFullYear() === now.getFullYear() ? name : name + ' ' + d.getFullYear();
+  }
+
   /**
    * Build a receipt record (without id/number) from validated input.
-   * input = { customer: {name, phone, tin?, address?}, paymentMethod, lines: [{description, qtyMilli, unitCents, zeroRated}] }
+   * input = { customer: {name, phone, tin?, address?}, paymentMethod, lines: [{description, qtyMilli, unitCents, zeroRated}],
+   *           saleDay?: 'YYYY-MM-DD' (local; missing or '' = today) }
+   * Throws if saleDay is not allowed (saleDayError), so a bad date is never saved.
    */
   function buildReceipt(input, settings, now = new Date()) {
+    const dayErr = saleDayError(input.saleDay || '', now);
+    if (dayErr) throw new Error('Not saved: ' + dayErr);
     const lines = input.lines.map((l) => ({
       description: l.description.trim(),
       qtyMilli: l.qtyMilli,
@@ -79,11 +145,10 @@
     const gstOff = settings.gstEnabled === false;
     const rateBp = gstOff ? 0 : settings.gstRateBp;
     const t = money.calcTotals(lines, rateBp);
-    const iso = now.toISOString();
     return {
       type: 'receipt',
-      date: iso,
-      createdAt: iso,
+      date: saleDateIso(input.saleDay || '', now),
+      createdAt: now.toISOString(),
       customer: {
         name: (input.customer.name || '').trim(),
         phone: (input.customer.phone || '').trim(),
@@ -120,9 +185,6 @@
   function gstUsed(...lists) {
     return lists.some((list) => (list || []).some((r) => r && Number(r.gstCents) > 0));
   }
-
-  /** Local "YYYY-MM-DD" of a Date (receipt.js loads before filter.js). */
-  const localDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
   /**
    * Build an invoice (a credit sale) without id/number: the receipt snapshot (type 'receipt') with kind 'invoice',
@@ -246,7 +308,9 @@
     return String(r.number).replace(/[^\w.-]+/g, '_') + '.pdf';
   }
 
-  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime, buildReceipt, buildInvoice, withTotals, showsGst, gstUsed, summaryText, paymentText, whatsappNumber, whatsappUrl, pdfFileName };
+  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime,
+    MAX_BACKDATE_DAYS, localDay, parseLocalDay, saleDayLimits, saleDayError, saleDateIso, isBackdated, inEarlierMonth, monthName,
+    buildReceipt, buildInvoice, withTotals, showsGst, gstUsed, summaryText, paymentText, whatsappNumber, whatsappUrl, pdfFileName };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.receipt = api;

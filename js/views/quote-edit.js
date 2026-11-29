@@ -31,6 +31,7 @@
     await editor.mount(el, {
       draft,
       mode: 'quote',
+      editing: !isNew, // an edit keeps the quote's own date (no Date row)
       saveLabel: 'Save quote',
       docWord: 'Quote',
       // An edit keeps the quote's own GST on/off (the rate still refreshes to Settings when on, as before).

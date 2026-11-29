@@ -389,6 +389,21 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   is an optional setting (`db.OPTIONAL_SETTINGS`): `ensureDefaults` never writes it (an update writes nothing), and
   `replaceAll` carries it through an import when the file has it. `tests/browser/invoice-ui.e2e.js` covers Step 5 too.
 
+## Back-dating (branch feature/backdate, toucanbill-v47)
+
+A forgotten sale can be entered with an earlier sale date. **No new field:** `date` is the sale date and the existing
+`createdAt` is when it was entered (they were always equal before, so every older record reads as not back-dated and is
+never rewritten). Helpers in `js/receipt.js` (pure, `tests/backdate.test.js`): `saleDayLimits` (today − 60 days to
+today, `MAX_BACKDATE_DAYS`), `saleDayError`, `saleDateIso` (today = the real moment; an earlier day = **local 12:00
+noon**, so no timezone or midnight shift), `isBackdated(r)` (local day of `createdAt` ≠ local day of `date`),
+`inEarlierMonth`, `monthName`. Days are local `YYYY-MM-DD`, never sliced from UTC ISO strings. `buildReceipt` takes an
+optional `input.saleDay` and throws on a bad one.
+- **Step 1, New (editor.js):** a Date row (`#sale-date`, a see-through native date input over "Today" / the date + a
+  "Back-dated" tag + "Reset to today"). `draft.saleDay` `''` = today, so new drafts, quote conversions and corrected
+  receipts start on today, and New goes back to Today after a save. Out of range: inline error, Save disabled. GST on +
+  earlier month (receipts and invoices, not quotes): "This adds to October's GST total…" above Save. Edits (quote edit,
+  invoice edit) have no Date row and keep the record's own date. `tests/browser/backdate.e2e.js` (incl. 11:50 PM Belize).
+
 ## Quotes
 
 - Record shape at the top of `js/quote.js`: a receipt-style snapshot (no `paymentMethod`) plus `validUntil`
