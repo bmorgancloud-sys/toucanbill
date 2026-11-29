@@ -814,3 +814,43 @@ a.rank-name:hover { text-decoration: underline; }
 }
 .owes-link.is-overdue { background: #fdecea; color: var(--danger); }
 .owes-sub { font-weight: 400; font-size: 0.875rem; }
+
+/* ---- Sale date row on New (js/editor.js): "Today" or a back-dated day; a see-through native date input on top ---- */
+.date-card { padding: 8px 16px; }
+.date-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.date-row .date-label { font-weight: 600; font-size: 0.875rem; }
+.date-display {
+  position: relative;
+  display: flex; align-items: center; gap: 8px;
+  flex: 1 1 150px; min-width: 0;
+  min-height: var(--tap);
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.date-display::after { content: '\25BE'; margin-left: auto; color: var(--muted); }
+.date-display:focus-within { outline: 2px solid var(--brand); outline-offset: -1px; border-color: var(--brand); }
+.date-display.is-invalid { border-color: var(--danger); }
+.date-value { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.date-display input.date-picker {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%; min-height: 0; min-width: 0;
+  margin: 0; padding: 0; border: 0;
+  opacity: 0;
+  -webkit-appearance: none; appearance: none;
+  cursor: pointer;
+}
+.date-display input.date-picker:focus { outline: none; }
+.badge-backdated { flex: none; background: var(--accent-orange); color: var(--badge-ink); }
+.date-reset { margin: 0; }
+.date-card .field-error { margin: 0 0 8px; }
+.month-warning {   /* same look as .notice (a warning), but not one: tests and screens treat .notice as a banner */
+  margin: 0 0 16px; padding: 12px 14px;
+  border: 1px solid #f0d98a; border-radius: var(--radius);
+  background: #fff8e1; font-size: 0.9375rem;
+}
+
+/* Back-dated records: "Entered 29 Nov" on list rows, "Entered 29 Nov 2026, 3:45 pm" on detail screens (app only) */
+.list-entered { font-style: italic; }
+.detail-entered { font-style: italic; }

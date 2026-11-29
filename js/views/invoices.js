@@ -25,6 +25,7 @@
           h('span', { class: 'list-title' }, h('span', { class: 'list-title-text' }, r.number), window.Views.invoice.statusBadge(status)),
           h('span', { class: 'list-sub' }, r.customer.name || 'No customer name'),
           h('span', { class: 'list-sub' }, receipt.formatDate(r.date)),
+          receipt.isBackdated(r) ? h('span', { class: 'list-sub list-entered' }, receipt.enteredText(r)) : null,
           late ? h('span', { class: 'list-sub list-overdue' }, plural(late, 'day') + ' overdue') : null),
         h('span', { class: 'list-end' },
           h('span', { class: 'list-amount' }, fmt(calc.balance(r)) + ' owed'),

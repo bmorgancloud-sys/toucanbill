@@ -149,7 +149,23 @@
     if (!filter.parseDay(p.date)) return bad('date', 'Enter the date it was paid.');
     if (p.date < invoiceDay(inv)) return bad('date', "The payment can't be dated before the invoice (" + receipt.formatDay(invoiceDay(inv)) + ').');
     if (p.date > filter.dayString(now)) return bad('date', "The payment can't be dated in the future.");
+    // Back-dating has the same limit as a sale (receipt.saleDayLimits). Only new payments are checked here; a saved or
+    // imported invoice is checked by validateInvoice, which has no such limit, so older payments stay valid.
+    const earliest = paymentDayLimits(inv, now).min;
+    if (p.date < earliest) {
+      return bad('date', 'A payment can be back-dated up to ' + receipt.MAX_BACKDATE_DAYS + ' days (back to ' + receipt.formatDay(earliest) + ').');
+    }
     return null;
+  }
+
+  /**
+   * The days a new payment on `inv` can be dated: { min, max } as local "YYYY-MM-DD". max = today; min = the later of
+   * the invoice date and today - 60 days (receipt.MAX_BACKDATE_DAYS). Used for the Record payment date picker.
+   */
+  function paymentDayLimits(inv, now = new Date()) {
+    const { min, max } = receipt.saleDayLimits(now);
+    const day = invoiceDay(inv);
+    return { min: day > min ? day : min, max };
   }
 
   /**
@@ -401,7 +417,7 @@
     reminderText, balanceFor,
     DUE_DAYS, STATUSES, LIST_FILTERS, kindOf, isInvoice, invoiceDay, defaultDueDate,
     amountPaid, balance, status, statusLabel, listStatus, owedSummary, daysOverdue,
-    validateDueDate, validatePayment, paymentProblem, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,
+    validateDueDate, validatePayment, paymentProblem, paymentDayLimits, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,
     addPayment, removeLastPayment, editInvoice, customerBalances,
   };
 

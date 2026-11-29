@@ -178,7 +178,9 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
   shows `UPDATE_LINES[0]`, then a random line, never the same twice in a row. localStorage `resibobz.lastReleaseShown`
   holds the RELEASE_ID already shown (try/catch; blocked storage = always line 0; a `?update-preview` never marks it).
   A `\n` in a line is a real break: the headline has `white-space: pre-line`, set with `textContent` (never innerHTML),
-  1.125rem under 400px so the two-line invoices line is two lines from 360px (three at 320px).
+  1.125rem under 400px. Current release `backdate-v1` (toucanbill-v50): line 0 "📅 Forgot a sale? Now yu can back-date
+  it!\nTap ya" (3 lines at 320-390px: the first half wraps once); the old invoices line is line 1 in the rotation.
+  Each release also updates the release ID/line in release-message.e2e.js, update.e2e.js (the list) and gst-toggle.e2e.js.
   **What's new toast** (`appUpdate.whatsNew()`, called by app.js on start): the popup comes from the OLD version, so
   the first start on a new RELEASE_ID shows `UPDATE_LINES[0]` once as `.whats-new` at the top (tap or 6 s closes it)
   and marks it seen. A phone with no receipts, invoices or quotes (a brand-new install) gets no toast, only the mark.
@@ -388,6 +390,33 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   Payment instructions** (`paymentInstructions`, up to 600 characters) goes on invoice PDFs and WhatsApp reminders. It
   is an optional setting (`db.OPTIONAL_SETTINGS`): `ensureDefaults` never writes it (an update writes nothing), and
   `replaceAll` carries it through an import when the file has it. `tests/browser/invoice-ui.e2e.js` covers Step 5 too.
+
+## Back-dating (branch feature/backdate, toucanbill-v47)
+
+A forgotten sale can be entered with an earlier sale date. **No new field:** `date` is the sale date and the existing
+`createdAt` is when it was entered (they were always equal before, so every older record reads as not back-dated and is
+never rewritten). Helpers in `js/receipt.js` (pure, `tests/backdate.test.js`): `saleDayLimits` (today − 60 days to
+today, `MAX_BACKDATE_DAYS`), `saleDayError`, `saleDateIso` (today = the real moment; an earlier day = **local 12:00
+noon**, so no timezone or midnight shift), `isBackdated(r)` (local day of `createdAt` ≠ local day of `date`),
+`inEarlierMonth`, `monthName`. Days are local `YYYY-MM-DD`, never sliced from UTC ISO strings. `buildReceipt` takes an
+optional `input.saleDay` and throws on a bad one.
+- **Step 1, New (editor.js):** a Date row (`#sale-date`, a see-through native date input over "Today" / the date + a
+  "Back-dated" tag + "Reset to today"). `draft.saleDay` `''` = today, so new drafts, quote conversions and corrected
+  receipts start on today, and New goes back to Today after a save. Out of range: inline error, Save disabled. GST on +
+  earlier month (receipts and invoices, not quotes): "This adds to October's GST total…" above Save. Edits (quote edit,
+  invoice edit) have no Date row and keep the record's own date. `tests/browser/backdate.e2e.js` (incl. 11:50 PM Belize).
+- **Step 2, invoices:** a new invoice's due date follows the sale date (`calc.defaultDueDate(sale date)`, never before
+  it) until changed by hand (`draft.dueTouched`); sale + 14 already past = overdue at once. The down payment is dated
+  on the sale date (`buildInvoice`; `at` is still when entered; heading "Down payment on <date>" when back-dated).
+  Record payment: today by default, `calc.paymentDayLimits` = the later of the invoice date and today − 60 days, to
+  today; `paymentProblem` refuses older dates for NEW payments only (`validateInvoice`, used on import, has no limit).
+- **Step 3, where it lands:** everything already reads `date` in local time, so History (sorted by sale date, one
+  list, no day headings), the Daily summary, Stats and the GST summary put a back-dated sale on its sale date; numbers
+  follow entry order; backups carry `createdAt` (no format change). App screens only: `receipt.saleDateText` (date
+  without the made-up noon time) and `receipt.enteredText` ("Entered 29 Nov" on History / Invoices / Quotes rows,
+  "Entered 29 Nov 2026, 3:45 pm" on detail screens); Daily summary rows say "Back-dated" and its PDF time column "-".
+  Receipt / invoice / quote PDFs and WhatsApp texts show the sale date only.
+- **Step 4:** release message `backdate-v1` (see Updates), toucanbill-v50.
 
 ## Quotes
 

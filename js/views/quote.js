@@ -43,6 +43,7 @@
       h('div', { class: 'summary-head' },
         h('strong', null, q.number, statusBadge(status)),
         h('span', null, receipt.formatDate(q.date))),
+      receipt.isBackdated(q) ? h('p', { class: 'detail-meta detail-entered' }, receipt.enteredText(q, { long: true })) : null,
       h('p', { class: 'detail-meta detail-valid' },
         h('span', { class: 'detail-label' }, 'Valid until: '), receipt.formatDay(q.validUntil) || '-'),
       detail.billTo(q.customer, receipt.showsGst(q)),

@@ -36,8 +36,9 @@
     if (draft.replaces && draft.mode !== 'receipt') draft = editor.withMode(draft, 'receipt');
     const isInvoice = draft.mode === 'invoice';
     setTitle(isInvoice ? 'New invoice' : 'New receipt');
-    // A draft kept open for days: a due date already in the past goes back to the default.
-    if (isInvoice && !(draft.dueDate >= filter.dayString(new Date()))) draft.dueDate = calc.defaultDueDate(new Date());
+    // A due date before the sale date (e.g. a draft kept open for days) goes back to following the sale date
+    // (js/editor.js). One that is past but on or after a back-dated sale date is kept: that invoice is overdue.
+    if (isInvoice && !(draft.dueDate >= (draft.saleDay || filter.dayString(new Date())))) draft.dueTouched = false;
 
     let banner = null;
     if (draft.fromQuote) {

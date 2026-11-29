@@ -95,6 +95,7 @@ test('an update pops up: the toucan, a Kriol headline, Update now / Later; nothi
       focused: document.activeElement && document.activeElement.textContent.trim() };
   })()`);
   assert.deepEqual(await evaluate('[...appUpdate.LINES]'), [
+    '📅 Forgot a sale? Now yu can back-date it!\nTap ya',
     '🦜 Di toucan bring sumting new!\n🧾 Invoices are here! Tap ya',
     '🦜 Di toucan bring sumting new! Tap ya',
     '🔥 Fresh like hot Johnny cake! Tap fi reload',

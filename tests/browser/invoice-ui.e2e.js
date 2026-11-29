@@ -113,7 +113,9 @@ test('Step 1 colours: Invoice side pale red until picked, then solid red; Save i
     .find((t) => t.includes('input:focus-visible + label.kind-invoice')) || ''`);
   assert.match(rule, /outline: 3px solid/);
   await evaluate(`document.querySelector('label[for="kind-receipt"]').click(); true`);
-  await waitFor(`!document.querySelector('.down-payment')`, 'receipt mode');
+  // Wait for the receipt form itself: the old form is cleared before the new one is drawn (a race seen in full runs).
+  await waitFor(`!document.querySelector('.down-payment') && !!document.getElementById('pay-cash')
+    && !!document.querySelector('form.form button[type=submit]')`, 'receipt mode');
   s = await look();
   assert.equal(s.save.bg, BLUE, 'back to Receipt: blue again');
   assert.equal(s.save.text, 'Save receipt');

@@ -20,7 +20,8 @@
         h('span', { class: 'list-main' },
           h('span', { class: 'list-title' }, h('span', { class: 'list-title-text' }, q.number), window.Views.quote.statusBadge(status)),
           h('span', { class: 'list-sub' }, q.customer.name || 'No customer name'),
-          h('span', { class: 'list-sub' }, 'Valid until ' + (receipt.formatDay(q.validUntil) || '-'))),
+          h('span', { class: 'list-sub' }, 'Valid until ' + (receipt.formatDay(q.validUntil) || '-')),
+          receipt.isBackdated(q) ? h('span', { class: 'list-sub list-entered' }, receipt.enteredText(q)) : null),
         h('span', { class: 'list-end' },
           h('span', { class: 'list-amount' }, money.formatCents(q.totalCents)),
           h('span', { class: 'list-sub' }, receipt.formatDate(q.date)))));

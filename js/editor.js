@@ -28,10 +28,11 @@
 
   /**
    * Empty draft. Quote drafts also get validUntil (today + 14 days) and notes; invoice drafts a due date
-   * (today + 14 days), notes and an empty down payment.
+   * (today + 14 days), notes and an empty down payment. saleDay '' = today (the Date row; see receipt.saleDayError),
+   * so every new draft, a quote conversion and a corrected receipt all start on today.
    */
   function newDraft(mode = 'receipt', now = new Date()) {
-    const d = { customerName: '', customerPhone: '', customerTin: '', customerAddress: '', lines: [newLine()] };
+    const d = { customerName: '', customerPhone: '', customerTin: '', customerAddress: '', lines: [newLine()], saleDay: '' };
     if (mode === 'quote') Object.assign(d, { validUntil: quote.defaultValidUntil(now), notes: '' });
     else if (mode === 'invoice') Object.assign(d, { dueDate: calc.defaultDueDate(now), notes: '', downAmount: '', downMethod: 'cash' });
     else d.paymentMethod = 'cash';
@@ -65,10 +66,10 @@
     return !l.description.trim() && !l.price.trim();
   }
 
-  /** True if the draft has a customer detail, a non-blank line, notes or a down payment typed in. */
+  /** True if the draft has a customer detail, a non-blank line, notes, a down payment or a back-dated sale date. */
   function hasContent(draft) {
     return CUSTOMER_KEYS.some((k) => draft[k].trim()) || draft.lines.some((l) => !isBlank(l))
-      || !!String(draft.notes || '').trim() || !!String(draft.downAmount || '').trim();
+      || !!String(draft.notes || '').trim() || !!String(draft.downAmount || '').trim() || !!draft.saleDay;
   }
 
   /** True if qty × price is too big to add up exactly (at the highest rate, 100%). */
@@ -299,14 +300,27 @@
       },
     }, '+ Add item');
 
+    // ---- The document's date: a new one's sale date (the Date row, '' = today); an edit keeps its own date ----
+    /** Local "YYYY-MM-DD" of the invoice date as it stands (an out-of-range sale date falls back to today). */
+    function invoiceDayNow() {
+      if (editing) return filter.dayString(new Date(invoiceDate));
+      const now = new Date();
+      return draft.saleDay && !receipt.saleDayError(draft.saleDay, now) ? draft.saleDay : filter.dayString(now);
+    }
+    const saleDate = () => filter.parseDay(invoiceDayNow());
+
     // ---- Receipt: payment method / Quote: valid until + notes / Invoice: due date, notes, down payment ----
     let extraSection;
     let validUntil = null;
     let dueDate = null;
     let downAmount = null;
+    let downHeading = null;
     if (isInvoice) {
-      dueDate = h('input', { type: 'date', value: draft.dueDate, required: true, min: filter.dayString(new Date(invoiceDate)) });
-      const onDue = () => { draft.dueDate = dueDate.value; setError(dueDate, ''); };
+      // A new invoice's due date follows its sale date (sale date + 14 days) until the user changes it (dueTouched).
+      // A sale date long enough ago gives a due date already past: the invoice then saves as overdue, which is right.
+      if (!editing && !draft.dueTouched) draft.dueDate = calc.defaultDueDate(saleDate());
+      dueDate = h('input', { type: 'date', value: draft.dueDate, required: true, min: invoiceDayNow() });
+      const onDue = () => { draft.dueDate = dueDate.value; draft.dueTouched = true; setError(dueDate, ''); };
       dueDate.addEventListener('input', onDue);
       dueDate.addEventListener('change', onDue);
       const notes = h('textarea', { rows: 3, maxlength: 1000, placeholder: 'e.g. Please pay by bank transfer' });
@@ -316,8 +330,9 @@
       if (!editing) {
         downAmount = h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: draft.downAmount, placeholder: '0.00', maxlength: 14, autocomplete: 'off' });
         downAmount.addEventListener('input', () => { draft.downAmount = downAmount.value; setError(downAmount, ''); });
+        downHeading = h('h3', null, 'Down payment today');
         down = h('div', { class: 'down-payment' },
-          h('h3', null, 'Down payment today'),
+          downHeading,
           h('p', { class: 'field-hint' }, 'Optional. Leave blank for a credit sale with nothing paid yet.'),
           field('Amount paid now ($)', downAmount),
           h('fieldset', { class: 'segmented' },
@@ -362,10 +377,83 @@
 
     // ---- Save ----
     const saveBtn = h('button', { type: 'submit', class: isInvoice ? 'btn btn-invoice' : 'btn' }, saveLabel);
+    let saving = false;     // double tap: the first save is still running
+    let dateError = '';     // a sale date outside the allowed range: Save stays disabled until it is fixed
+    const refreshSave = () => { saveBtn.disabled = saving || !!dateError; };
+
+    // ---- Sale date (new documents only; an edit keeps the document's own date) ----
+    // Shows "Today"; tapping opens the native date picker (today - 60 days to today). A past day shows the date, a
+    // "Back-dated" tag and "Reset to today". draft.saleDay '' = today, so a draft left open past midnight moves on.
+    let dateCard = null;
+    let dateInput = null;
+    let monthNote = null;
+    let paintDate = () => {};
+    if (!editing) {
+      dateInput = h('input', { type: 'date', class: 'date-picker', id: 'sale-date' });
+      const valueEl = h('span', { class: 'date-value' });
+      const tag = h('span', { class: 'badge badge-backdated' }, 'Back-dated');
+      const reset = h('button', { type: 'button', class: 'link-btn date-reset', onclick: () => setDay('') }, 'Reset to today');
+      const errEl = h('p', { class: 'field-error', id: 'sale-date-err', role: 'alert', hidden: true });
+      const display = h('div', { class: 'date-display' }, valueEl, tag, dateInput);
+      dateInput.setAttribute('aria-describedby', errEl.id);
+      monthNote = h('p', { class: 'month-warning', role: 'status', hidden: true });
+      const setDay = (day) => {
+        draft.saleDay = !day || day === receipt.localDay(new Date()) ? '' : day;
+        paintDate();
+      };
+      paintDate = () => {
+        const now = new Date();
+        const { min, max } = receipt.saleDayLimits(now);
+        const day = draft.saleDay;
+        dateInput.min = min;
+        dateInput.max = max;
+        if (dateInput.value !== (day || max)) dateInput.value = day || max;
+        dateError = receipt.saleDayError(day, now);
+        valueEl.textContent = !day ? 'Today' : receipt.formatDay(day) || 'Pick a date';
+        tag.hidden = !day || !!dateError;
+        reset.hidden = !day;
+        errEl.textContent = dateError;
+        errEl.hidden = !dateError;
+        dateInput.toggleAttribute('aria-invalid', !!dateError);
+        display.classList.toggle('is-invalid', !!dateError);
+        // GST on and an earlier month: the sale goes into a GST month that may already be filed. Quotes are not sales.
+        const earlier = gstOn && mode !== 'quote' && !!day && !dateError && receipt.inEarlierMonth(day, now);
+        monthNote.hidden = !earlier;
+        if (earlier) {
+          const month = receipt.monthName(day, now);
+          monthNote.replaceChildren('This adds to ', h('strong', null, month), "'s GST total. If you've already filed "
+            + month + ', you may need to amend it.');
+        }
+        // Invoice: the due date follows the sale date until changed by hand; it can't be before the sale date.
+        if (dueDate) {
+          if (!dateError && !draft.dueTouched) {
+            draft.dueDate = calc.defaultDueDate(saleDate());
+            dueDate.value = draft.dueDate;
+            setError(dueDate, '');
+          }
+          dueDate.min = invoiceDayNow();
+        }
+        if (downHeading) downHeading.textContent = day && !dateError ? 'Down payment on ' + receipt.formatDay(day) : 'Down payment today';
+        refreshSave();
+      };
+      const onPick = () => setDay(dateInput.value);
+      dateInput.addEventListener('input', onPick);
+      dateInput.addEventListener('change', onPick);
+      // A computer's browser opens the picker only from its icon: open it from anywhere on the row.
+      dateInput.addEventListener('click', () => { try { dateInput.showPicker(); } catch { /* not supported: native tap */ } });
+      dateCard = h('section', { class: 'card date-card' },
+        h('div', { class: 'date-row' },
+          h('label', { for: dateInput.id, class: 'date-label' }, 'Date'),
+          display,
+          reset),
+        errEl);
+    }
 
     async function onSubmit(e) {
       e.preventDefault();
-      if (saveBtn.disabled) return; // double tap: the first save is still running
+      if (saving) return; // double tap: the first save is still running
+      paintDate(); // the day may have changed since the form opened
+      if (dateError) { dateInput.focus(); return; }
       // Drop fully blank lines, but keep at least one to show errors on.
       const candidates = draft.lines.filter((l) => !isBlank(l));
       if (!candidates.length) {
@@ -404,7 +492,7 @@
       }
       let downPayment = null;
       if (isInvoice) {
-        const dueErr = calc.validateDueDate(invoiceDate, draft.dueDate);
+        const dueErr = calc.validateDueDate(saleDate(), draft.dueDate);
         setError(dueDate, dueErr || '');
         if (dueErr && !firstBad) firstBad = dueDate;
         if (downAmount) {
@@ -414,10 +502,11 @@
           if (!msg && a.cents && parsed.length === candidates.length) {
             let totalCents = null;
             try { totalCents = money.calcTotals(parsed, rateBp).totalCents; } catch { /* too large: the item says so */ }
+            // The down payment is dated on the invoice's sale date (receipt.buildInvoice), like the invoice itself.
             const now = new Date();
-            const pay = { amountCents: a.cents, method: draft.downMethod, date: filter.dayString(now) };
+            const pay = { amountCents: a.cents, method: draft.downMethod, date: invoiceDayNow() };
             const problem = totalCents === null ? null
-              : calc.paymentProblem({ kind: 'invoice', totalCents, payments: [], date: now.toISOString() }, pay, now, { downPayment: true });
+              : calc.paymentProblem({ kind: 'invoice', totalCents, payments: [], date: receipt.saleDateIso(draft.saleDay, now) }, pay, now, { downPayment: true });
             if (problem) msg = problem.message;
             else downPayment = { amountCents: a.cents, method: draft.downMethod };
           }
@@ -436,8 +525,10 @@
       if (mode === 'quote') Object.assign(input, { validUntil: draft.validUntil, notes: draft.notes });
       else if (isInvoice) Object.assign(input, { dueDate: draft.dueDate, notes: draft.notes, downPayment });
       else input.paymentMethod = draft.paymentMethod;
+      if (!editing) input.saleDay = draft.saleDay;
 
-      saveBtn.disabled = true;
+      saving = true;
+      refreshSave();
       let saved;
       try {
         const fresh = await db.getSettings(); // in case settings changed in another tab
@@ -445,7 +536,8 @@
       } catch (err) {
         console.error(err);
         safety.notSaved(err); // the form keeps everything typed
-        saveBtn.disabled = false;
+        saving = false;
+        refreshSave();
         return;
       }
       autoSaveFrom(saved); // after the document is safe; never throws
@@ -473,6 +565,7 @@
 
     const form = h('form', { class: 'form', novalidate: true, onsubmit: onSubmit },
       setupHint,
+      dateCard,
       h('section', { class: 'card' },
         h('h2', null, 'Customer'),
         field('Name', custName, {
@@ -489,9 +582,11 @@
         linesEl,
         addItem),
       extraSection,
+      monthNote,
       h('div', { class: 'sticky-bar sticky-bar-split' }, totalsEl, saveBtn));
 
     el.append(form);
+    paintDate();
     renderLines();
     updatePhoneWarning();
   }
