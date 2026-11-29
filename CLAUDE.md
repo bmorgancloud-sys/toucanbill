@@ -278,8 +278,8 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
 
 ## Invoices (credit sales and down payments)
 
-Built in steps 1-5 on branch `feature/invoices`; the user says "go" before and "next" after each step, and "ship it"
-to merge. Rules live in `js/calc.js` (pure, `tests/calc.test.js`); record shape at the top of `js/receipt.js`.
+Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`toucanbill-v41`). Rules live in
+`js/calc.js` (pure, `tests/calc.test.js`); record shape at the top of `js/receipt.js`.
 - **An invoice is a sale stored with the receipts:** `type: 'receipt'` (so every sales/GST total counts its full total
   on the invoice date, paid or not; Belize GST Act s.18) plus `kind: 'invoice'`, `dueDate` (default +14 days, never
   before the invoice date), `notes`, `payments: [{ ref, date, amountCents, method, note, at }]` and `history[]`.
@@ -296,7 +296,7 @@ to merge. Rules live in `js/calc.js` (pure, `tests/calc.test.js`); record shape 
   read-change-write transaction, so a double tap can't pay twice and a refusal writes nothing.
 - A customer name is required; a missing phone is only a warning (`calc.needsPhone`). Void invoices drop out of what
   is owed (`calc.customerBalances`, grouped like Top customers: phone first, then name; most overdue first).
-- `tests/browser/invoices.e2e.js` starts on the live version (bc3c00a), updates, and checks every stored row is
+- `tests/browser/invoices.e2e.js` starts on the last version before invoices (bc3c00a), updates, and checks every stored row is
   unchanged and reads as paid, then exercises every db operation.
 - **Screens (Step 2):** New has a Receipt (paid now) / Invoice (pay later) switch (`editor.withMode` keeps what was
   typed; hidden while converting a quote or correcting a voided receipt). Invoice mode (js/editor.js): required name,
@@ -453,10 +453,10 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   top products, slow movers, top customers + WhatsApp, sales trend and busiest-days charts (Chart.js in lib/), quote
   conversion + follow-ups. Seventh nav tab. Dev-only test page, fixture and seed tool (separate `resibobz-test` database).
   No data fields added.
-- **Invoices (in progress, branch `feature/invoices`, steps 1-5; see Invoices):** Step 1 done (rules, data, backup
-  format 3, tests). Step 2 done (New switch, invoice screen, payments, PDFs). Step 3 done (invoice list under
-  History). Step 4 done (Owed to you, Payments due, the Daily summary drawer, demo invoices). Step 5 done (Convert to
-  invoice, "Owes $X" on Customers, the Payment instructions setting). Merges to main when the user says "ship it".
+- **Invoices (done, merged 2026-11-28, `toucanbill-v41`; see Invoices):** credit sales and down payments. Step 1: rules,
+  data, backup format 3, tests. Step 2: New switch, invoice screen, payments, PDFs. Step 3: invoice list under History.
+  Step 4: Owed to you, Payments due, the Daily summary drawer, demo invoices. Step 5: Convert to invoice, "Owes $X" on
+  Customers, the Payment instructions setting. No DB version change; existing records are never rewritten.
 - Later phases are defined as we go. Do only the phase asked for.
 
 ## Hosting
