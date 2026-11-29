@@ -140,6 +140,19 @@ for (const width of WIDTHS) {
     assert.ok(pop.left >= 0 && pop.right <= width + 0.5 && pop.top >= 0 && pop.bottom <= 800.5, `update popup on screen at ${width}px: ${JSON.stringify(pop)}`);
     assert.ok(!pop.scrolls && pop.title, `update popup: nothing sticks out sideways at ${width}px`);
     for (const b of pop.buttons) assert.ok(b.h >= 48 && !b.cut && b.right <= pop.right, `popup button "${b.text}" whole and 48px+ tall at ${width}px`);
+    // The headline is picked at random: every line must fit, so set each in turn and measure again.
+    const misfits = await evaluate(`(() => {
+      const d = document.querySelector('dialog.update-pop[open]'), t = d.querySelector('h2'), was = t.textContent, bad = [];
+      for (const line of appUpdate.LINES) {
+        t.textContent = line;
+        const r = d.getBoundingClientRect();
+        if (r.top < 0 || r.bottom > 800.5 || d.scrollWidth > d.clientWidth || d.scrollHeight > d.clientHeight
+          || t.scrollWidth > t.clientWidth) bad.push(line);
+      }
+      t.textContent = was;
+      return bad;
+    })()`);
+    assert.deepEqual(misfits, [], `every update headline fits the popup at ${width}px`);
     await evaluate(`[...document.querySelectorAll('dialog.update-pop button')].find((b) => b.textContent === 'Later').click(), true`);
     const chip = await evaluate(`(() => {
       const c = document.querySelector('.app-header .update-chip'), head = document.querySelector('.app-header');

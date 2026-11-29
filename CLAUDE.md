@@ -109,7 +109,7 @@ js/pdf.js           Letter/A4 receipt, quote, Daily Summary and monthly GST summ
 js/detail.js        Shared detail-screen parts: business card, Bill to, lines + totals, Share/Download PDF panel (also used by the Daily Summary)
 js/demo.js          Demo data (a separate test shop) for Settings > Developer > Load demo data (build() is pure, unit-tested)
 js/safety.js        Persistent storage, backup banner/export, "Something went wrong" bar, nearly-full warning, notSaved() (pure helpers unit-tested)
-js/update.js        Service worker registration + the update popup ("Fresh from the nest!") and header "Update" chip
+js/update.js        Service worker registration + the update popup (random Kriol headline) and header "Update" chip
 js/app.js           Router, nav, view rendering
 js/views/*.js       One file per tab: new, history, quotes, stats, products, customers, settings; plus receipt (detail,
                     #/receipt/<id>), invoices (list, #/invoices), invoice (detail, #/invoice/<id>) and invoice-edit
@@ -138,8 +138,10 @@ Script load order in `index.html` matters: money, receipt, filter, calc, summary
 ## Updates
 
 `sw.js` is cache-first, so after a deploy the page keeps running the old code while the new worker
-installs. The new worker then **waits** (no `skipWaiting` on install) and `js/update.js` shows (since v42):
-- **A popup** (`dialog.update-pop`): the toucan icon hopping in over a blue band with sparkles, "Fresh from the nest!",
+installs. The new worker then **waits** (no `skipWaiting` on install) and `js/update.js` shows (from v43):
+- **A popup** (`dialog.update-pop`): the toucan icon hopping in over a blue band with sparkles, a Belize Kriol headline
+  picked at random each time it opens, never twice in a row (`UPDATE_LINES` in update.js, the user's five lines, e.g.
+  "🦜 Di toucan bring sumting new! Tap ya"; `appUpdate.LINES`; layout.e2e.js checks every line fits), then in English
   "A new version of Toucan Bill is ready. Updating takes just a second, and your receipts stay safe on this phone.",
   **Update now** / **Later**. It opens by itself once per page load and only at a calm moment (`calm()`): never
   over unsaved typing, another dialog, or a just-saved document (`#/…/saved`, about to be shared); otherwise at
@@ -156,7 +158,7 @@ reloading it sets sessionStorage `resibobz.justUpdated` (a time), and the new pa
 to date." (within 2 minutes, once). Opening the app with `?update-preview` (or `appUpdate.preview()`) shows the popup
 and chip with no update, to look at them; Update now then toasts that it was a preview.
 **Installs up to v41 run the old code**, which shows the old blue "Update available, tap to reload" bar: the update
-to v42 still looks like that; later updates show the popup. (The old-version update tests still tap `.update-bar`.)
+to v43 still looks like that; later updates show the popup. (The old-version update tests still tap `.update-bar`.)
 A waiting worker is offered again on every load, and activates by itself
 once every tab is closed. Other tabs that see the new worker take control reload straight away if nothing
 is unsaved, otherwise at the next navigation once the draft is empty. The first install shows no prompt.

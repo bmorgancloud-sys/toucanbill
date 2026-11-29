@@ -80,7 +80,7 @@ test('first install takes control without a popup, a chip or a reload', async ()
   assert.equal(await popupOpen(), false);
 });
 
-test('an update pops up: the toucan, "Fresh from the nest!", Update now / Later; nothing reloads by itself', async () => {
+test('an update pops up: the toucan, a Kriol headline, Update now / Later; nothing reloads by itself', async () => {
   await deployUpdate();   // on New with nothing typed: a calm moment
   await waitPopup('update popup');
   await page.waitFor(`(() => { const i = document.querySelector('dialog.update-pop img'); return i.complete && i.naturalWidth > 0; })()`, 'the toucan picture');
@@ -94,7 +94,14 @@ test('an update pops up: the toucan, "Fresh from the nest!", Update now / Later;
       buttons: [...d.querySelectorAll('button')].map((b) => b.textContent.trim()),
       focused: document.activeElement && document.activeElement.textContent.trim() };
   })()`);
-  assert.equal(pop.title, 'Fresh from the nest!');
+  assert.deepEqual(await evaluate('[...appUpdate.LINES]'), [
+    '🦜 Di toucan bring sumting new! Tap ya',
+    '🔥 Fresh like hot Johnny cake! Tap fi reload',
+    '✨ Toucan Bill get ih glow-up! Tap ya',
+    '🛠️ Wi fix up lee bit. Tap fi reload',
+    '😌 No worry, yu receipts safe. Tap fi update',
+  ]);
+  assert.ok(await evaluate(`appUpdate.LINES.includes(${JSON.stringify(pop.title)})`), `headline "${pop.title}" is one of the lines`);
   assert.match(pop.text, /A new version of Toucan Bill is ready\..*your receipts stay safe on this phone\./);
   assert.ok(pop.labelled, 'the dialog is labelled by its title');
   assert.deepEqual(pop.buttons, ['Update now', 'Later']);
@@ -104,6 +111,8 @@ test('an update pops up: the toucan, "Fresh from the nest!", Update now / Later;
 });
 
 test('"Later", a tap outside or Back close it and keep the chip; the chip opens it again; it pops up once per load', async () => {
+  const title = () => evaluate(`document.querySelector('dialog.update-pop h2').textContent`);
+  let line = await title();
   assert.ok(await popupButton('Later'));
   assert.equal(await popupOpen(), false);
   assert.equal(await chipShown(), true, 'the chip stays');
@@ -114,12 +123,15 @@ test('"Later", a tap outside or Back close it and keep the chip; the chip opens 
 
   await tapChip();
   await waitPopup('popup from the chip');
+  assert.notEqual(await title(), line, 'a different line each time it opens');
+  line = await title();
   // A tap on the dimmed page: the click's target is the dialog itself (its inner box fills the card).
   await evaluate(`document.querySelector('dialog.update-pop').dispatchEvent(new MouseEvent('click', { bubbles: true })), true`);
   assert.equal(await popupOpen(), false, 'a tap outside closes it');
   // A tap inside the card (its text) does not.
   await tapChip();
   await waitPopup('popup from the chip again');
+  assert.notEqual(await title(), line, 'never the same line twice in a row');
   await evaluate(`document.querySelector('dialog.update-pop p').click(), true`);
   assert.equal(await popupOpen(), true, 'a tap on the text keeps it open');
   // Esc or Android Back fire "cancel".

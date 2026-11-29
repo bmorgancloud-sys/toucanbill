@@ -4,7 +4,7 @@
  *
  * sw.js is cache-first. After a deploy, the new worker installs in the background and then
  * WAITS (it doesn't take over by itself). This page then shows:
- *  - a popup: the toucan hopping in, "Fresh from the nest!", Update now / Later. It opens by itself once per page
+ *  - a popup: the toucan hopping in, a Belize Kriol headline (UPDATE_LINES, at random), Update now / Later. It opens by itself once per page
  *    load, and only at a calm moment: never over unsaved typing (the New draft, Settings, a product/customer edit
  *    form, the quote or invoice editor), another dialog, or a just-saved receipt (#/…/saved, about to be shared).
  *    Otherwise it opens at the next navigation that is calm. Settings > "Check for updates" opens it straight away.
@@ -34,6 +34,15 @@
   const UPDATED_KEY = 'resibobz.justUpdated';
   const UPDATED_WITHIN_MS = 2 * 60 * 1000;
   const BIRD = 'icons/favicon.svg';   // the toucan app icon (precached)
+  // The popup's headline, in Belize Kriol: one picked at random each time it opens, never the same twice in a row.
+  // The English line under it says the same plainly.
+  const UPDATE_LINES = Object.freeze([
+    '🦜 Di toucan bring sumting new! Tap ya',
+    '🔥 Fresh like hot Johnny cake! Tap fi reload',
+    '✨ Toucan Bill get ih glow-up! Tap ya',
+    '🛠️ Wi fix up lee bit. Tap fi reload',
+    '😌 No worry, yu receipts safe. Tap fi update',
+  ]);
 
   let updateReady = false;   // a new worker controls this page, which still runs the old code
   let accepted = false;      // the user tapped "Update now" in this tab
@@ -42,6 +51,8 @@
   let isPreview = false;
   let offered = false;       // the popup has opened by itself in this page load
   let pop = null;            // the popup <dialog>
+  let titleEl = null;        // its headline (an UPDATE_LINES line)
+  let lastLine = -1;
   let updateBtn = null;
   let chip = null;           // the header button
 
@@ -69,15 +80,24 @@
     location.reload();
   }
 
+  /** A random UPDATE_LINES line, never the one shown last. */
+  function pickLine() {
+    let i = Math.floor(Math.random() * UPDATE_LINES.length);
+    if (i === lastLine) i = (i + 1) % UPDATE_LINES.length;
+    lastLine = i;
+    return UPDATE_LINES[i];
+  }
+
   function buildPopup() {
     updateBtn = h('button', { type: 'button', class: 'btn btn-block', onclick: accept }, 'Update now');
+    titleEl = h('h2', { id: 'update-pop-title' });
     pop = h('dialog', { class: 'update-pop', 'aria-labelledby': 'update-pop-title', 'aria-describedby': 'update-pop-text' },
       // One inner box fills the dialog, so a tap whose target is the dialog itself is a tap outside it.
       h('div', { class: 'update-pop-inner' },
         h('div', { class: 'update-pop-band', 'aria-hidden': 'true' }),
         h('img', { class: 'update-pop-bird', src: BIRD, alt: '', width: 88, height: 88 }),
         h('div', { class: 'update-pop-body' },
-          h('h2', { id: 'update-pop-title' }, 'Fresh from the nest!'),
+          titleEl,
           h('p', { id: 'update-pop-text' },
             'A new version of Toucan Bill is ready. Updating takes just a second, and your receipts stay safe on this phone.'),
           h('div', { class: 'update-pop-actions' },
@@ -98,6 +118,7 @@
     if (document.querySelector('dialog[open]') || typeof pop.showModal !== 'function') return false;
     updateBtn.disabled = false;
     updateBtn.textContent = 'Update now';
+    titleEl.textContent = pickLine();
     pop.showModal();
     offered = true;   // however it opened, "Later" means later: it won't open by itself again in this page load
     return true;
@@ -272,5 +293,5 @@
     else openPopup();
   }
 
-  window.appUpdate = { register, onNavigate, check, version, preview };
+  window.appUpdate = { register, onNavigate, check, version, preview, LINES: UPDATE_LINES };
 })();
