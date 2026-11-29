@@ -365,6 +365,19 @@
   }
 
   /**
+   * The customerBalances group a saved customer belongs to, matched like the groups are (phone first, then name;
+   * any format, any case), or null when they owe nothing (Customers tab: "Owes $X").
+   */
+  function balanceFor(customer, groups) {
+    const list = groups || [];
+    const phone = receipt.whatsappNumber(customer && customer.phone);
+    const name = normalizeName(customer && customer.name);
+    return (phone && list.find((g) => g.key === 'p:' + phone))
+      || (name && list.find((g) => g.key === 'n:' + name || normalizeName(g.name) === name))
+      || null;
+  }
+
+  /**
    * The WhatsApp payment reminder for one customer (a customerBalances group): each open invoice with its due date
    * and balance (and how overdue), the total owed, and how to pay (the payment instructions setting) when filled in.
    */
@@ -385,7 +398,7 @@
   }
 
   const api = {
-    reminderText,
+    reminderText, balanceFor,
     DUE_DAYS, STATUSES, LIST_FILTERS, kindOf, isInvoice, invoiceDay, defaultDueDate,
     amountPaid, balance, status, statusLabel, listStatus, owedSummary, daysOverdue,
     validateDueDate, validatePayment, paymentProblem, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,

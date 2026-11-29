@@ -99,6 +99,7 @@
     if ('numberPadding' in s && !(isInt(s.numberPadding) && s.numberPadding >= 1 && s.numberPadding <= 10)) fail('Number padding is damaged.');
     if ('autoSaveContacts' in s && typeof s.autoSaveContacts !== 'boolean') fail('Auto-save setting is damaged.');
     if ('pageSize' in s && !['letter', 'a4'].includes(s.pageSize)) fail('PDF page size is damaged.');
+    if ('paymentInstructions' in s && !isStr(s.paymentInstructions)) fail('Payment instructions are damaged.');
     if ('logo' in s && s.logo !== null
       && !(isObj(s.logo) && isStr(s.logo.dataUrl) && /^data:image\/(png|jpeg);base64,/.test(s.logo.dataUrl))) {
       fail('The logo is damaged.');

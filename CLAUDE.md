@@ -60,7 +60,7 @@ Object stores:
 
 | Store       | Key                    | Notes                                    |
 |-------------|------------------------|------------------------------------------|
-| `settings`  | `key` (string)         | Key/value pairs, e.g. `business`, `logo`, `gstRateBp`, `receiptPrefix`, `pageSize`, `autoSaveContacts`, counters |
+| `settings`  | `key` (string)         | Key/value pairs, e.g. `business`, `logo`, `gstRateBp`, `receiptPrefix`, `pageSize`, `autoSaveContacts`, counters; optional `paymentInstructions` (see Invoices) |
 | `products`  | `id` (auto-increment)  | index: `name`                            |
 | `customers` | `id` (auto-increment)  | index: `name`                            |
 | `receipts`  | `id` (auto-increment)  | indexes: `number` (unique), `date`, `customerId` |
@@ -260,6 +260,7 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
   `receiptId`, `receiptNumber`; receipts may carry `quoteId`, `quoteNumber`) and **3** (invoices: `receipts` may hold
   invoices, each checked with `calc.validateInvoice` plus payment refs `<number>-P<n>`; an invoice in a format 1/2 file
   is refused). Export writes 3. Format 1/2 records import unchanged and read as paid receipts.
+  `settings.paymentInstructions` is optional in every format (a string when present).
 - **If you change the record shapes, bump `backup.SCHEMA_VERSION`**, keep reading the old version in
   `parse` (add it to `SUPPORTED_VERSIONS`, migrate on import), and add a test.
 - History shows a reminder when there are receipts and no backup in 7 days (`lastBackupAt` setting).
@@ -323,6 +324,15 @@ to merge. Rules live in `js/calc.js` (pure, `tests/calc.test.js`); record shape 
   total, "How to pay:" + the `paymentInstructions` setting when filled in); no phone → a disabled "Add phone" button.
   These sit above the Trends grid, so they show however few receipts there are. The Daily summary drawer is under
   Daily Summary. `tests/browser/invoice-reports.e2e.js` covers Step 4.
+- **Step 5:** quotes have **Convert to invoice** beside Convert to receipt (`Views.new.startConversion(q, 'invoice')`):
+  New opens in invoice mode with the quote's prices, today's date and the default due date. Saving runs
+  `db.saveConvertedReceipt`, which validates the invoice, numbers it and its down payment ref, and links the quote, in
+  one transaction. A converted quote links to `#/invoice/<id>`; the invoice shows "From quote QT-…". **Customers** rows
+  show "Owes $X · N open invoices" (`calc.balanceFor` on `calc.customerBalances`: phone first, then name; red when
+  overdue); tapping it opens `#/invoices` filtered to that name (`Views.invoices.filterTo`). **Settings > Invoices >
+  Payment instructions** (`paymentInstructions`, up to 600 characters) goes on invoice PDFs and WhatsApp reminders. It
+  is an optional setting (`db.OPTIONAL_SETTINGS`): `ensureDefaults` never writes it (an update writes nothing), and
+  `replaceAll` carries it through an import when the file has it. `tests/browser/invoice-ui.e2e.js` covers Step 5 too.
 
 ## Quotes
 
@@ -333,10 +343,10 @@ to merge. Rules live in `js/calc.js` (pure, `tests/calc.test.js`); record shape 
   Expired (today after `validUntil`), else Open. Only Open/Expired can be edited, converted or cancelled
   (`quote.isActive`); db.js refuses the others too. Quotes are never deleted.
 - **Quotes never count toward sales, GST or History totals.** Any report must read `receipts` only.
-- Convert: the quote detail calls `Views.new.startConversion(q)` and opens New Receipt pre-filled, with a
-  "Converting QT-…" banner and Discard. Expired quotes ask first. Only saving runs `db.saveConvertedReceipt`,
-  which numbers the receipt, stores `quoteId`/`quoteNumber` on it and sets `convertedAt`/`receiptId`/`receiptNumber`
-  on the quote, all in **one transaction**. Backing out leaves the quote Open.
+- Convert: **Convert to receipt** / **Convert to invoice** call `Views.new.startConversion(q, 'receipt' | 'invoice')` and
+  open New pre-filled in that mode, with a "Converting QT-…" banner and Discard. Expired quotes ask first. Only saving
+  runs `db.saveConvertedReceipt`, which numbers the receipt or invoice, stores `quoteId`/`quoteNumber` on it and sets
+  `convertedAt`/`receiptId`/`receiptNumber` on the quote, all in **one transaction**. Backing out leaves the quote Open.
 - Quote PDF: same layout titled QUOTATION, Quote no. / Date / Valid until, no payment, Notes / terms above the
   footer, diagonal "CANCELLED" watermark when cancelled (shared watermark code with VOID). WhatsApp text says "Quotation".
 - Quotes list (`#/quotes`) reuses `filter.apply` (with `statusOf: quote.status`) and two `ui.chipGroup` rows: dates and
@@ -445,8 +455,8 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   No data fields added.
 - **Invoices (in progress, branch `feature/invoices`, steps 1-5; see Invoices):** Step 1 done (rules, data, backup
   format 3, tests). Step 2 done (New switch, invoice screen, payments, PDFs). Step 3 done (invoice list under
-  History). Step 4 done (Owed to you, Payments due, the Daily summary drawer, demo invoices). Next: quote → invoice,
-  customer balances and the payment instructions setting.
+  History). Step 4 done (Owed to you, Payments due, the Daily summary drawer, demo invoices). Step 5 done (Convert to
+  invoice, "Owes $X" on Customers, the Payment instructions setting). Merges to main when the user says "ship it".
 - Later phases are defined as we go. Do only the phase asked for.
 
 ## Hosting

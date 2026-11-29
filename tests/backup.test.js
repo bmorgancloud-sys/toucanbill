@@ -202,3 +202,15 @@ test('format 3 rejects damaged invoices with a clear message', () => {
   bad((f, inv) => { inv.kind = 'layaway'; }, /receipt INV-0004 is damaged/);
   bad((f) => { f.schemaVersion = 2; }, /INV-0004 is an invoice, which needs a format 3 backup/);
 });
+
+test('format 3: the payment instructions setting travels with the backup and must be text', () => {
+  const d = dump();
+  d.settings.paymentInstructions = 'Bank: Test Bank, account 000-111';
+  const b = backup.parse(JSON.stringify(backup.build(d, NOW)));
+  assert.equal(b.settings.paymentInstructions, 'Bank: Test Bank, account 000-111');
+  const bad = backup.build(d, NOW);
+  bad.settings.paymentInstructions = 42;
+  assert.throws(() => backup.parse(JSON.stringify(bad)), /Payment instructions are damaged/);
+  delete d.settings.paymentInstructions;
+  assert.equal('paymentInstructions' in backup.parse(JSON.stringify(backup.build(d, NOW))).settings, false, 'optional: older files have none');
+});

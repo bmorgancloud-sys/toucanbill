@@ -321,3 +321,16 @@ test('reminderText lists each open invoice, the total and how to pay; Payments d
   assert.equal(calc.customerBalances([noPhone], NOW)[0].phone, '');
   assert.equal(calc.customerBalances([noPhone], NOW, { customers: [{ name: ' test customer k ', phone: '+501 000-0012' }] })[0].phone, '+501 000-0012');
 });
+
+test('balanceFor: a saved customer is matched to what they owe by phone (any format), then by name', () => {
+  const groups = calc.customerBalances([
+    invoice({ id: 1, number: 'INV-0001', totalCents: 10000, name: 'Test Customer A', phone: '+501 000-0001' }),
+    invoice({ id: 2, number: 'INV-0002', totalCents: 5000, name: 'Test Company Ltd', phone: '' }),
+  ], NOW);
+  assert.equal(calc.balanceFor({ name: 'Somebody', phone: '501-000-0001' }, groups).owedCents, 10000, 'same number, another format');
+  assert.equal(calc.balanceFor({ name: ' test company LTD ', phone: '' }, groups).owedCents, 5000, 'by name, any case');
+  assert.equal(calc.balanceFor({ name: 'Test Company Ltd', phone: '+501 000-0099' }, groups).owedCents, 5000, 'a phone that matches nothing falls back to the name');
+  assert.equal(calc.balanceFor({ name: 'Test Customer B', phone: '+501 000-0002' }, groups), null, 'owes nothing');
+  assert.equal(calc.balanceFor({ name: '', phone: '' }, groups), null);
+  assert.equal(calc.balanceFor({ name: 'Test Customer A', phone: '' }, []), null);
+});

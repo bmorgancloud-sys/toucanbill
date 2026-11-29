@@ -333,3 +333,114 @@ test('History: Receipts / Invoices switch; the invoice list filters, searches an
   await waitFor(`location.hash === '#/new' && document.getElementById('kind-invoice').checked`, 'New on Invoice');
   assert.deepEqual(await problems(), []);
 });
+
+test('quote -> invoice: prices kept, today\'s date, default due date, the quote\'s notes; converted only when saved', async () => {
+  const q = await evaluate(`(async () => {
+    const s = await db.getSettings();
+    const past = new Date(); past.setDate(past.getDate() - 3);
+    const saved = await db.saveNewDocument('quote', quote.buildQuote({ customer: { name: 'Test Customer E', phone: '+501 000-0005' },
+      lines: [{ description: 'Test Product H', qtyMilli: 2000, unitCents: 1500, zeroRated: false },
+        { description: 'Test Product B', qtyMilli: 1000, unitCents: 1200, zeroRated: true }],
+      validUntil: quote.defaultValidUntil(), notes: '50% deposit to start' }, s, past));
+    return { id: saved.id, number: saved.number, total: saved.totalCents };
+  })()`);
+  assert.equal(q.total, 4575, '2 x $15.00 + 12.5% GST + $12.00 zero-rated');
+  await go('#/quote/' + q.id, `!!document.querySelector('.form-actions')`);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.form-actions button')].map((b) => b.textContent).filter((t) => /^Convert/.test(t))`),
+    ['Convert to receipt', 'Convert to invoice']);
+
+  // Convert to invoice: New opens on Invoice, pre-filled, with the banner; Discard leaves the quote open.
+  await clickText('.form-actions button', 'Convert to invoice');
+  await waitFor(`location.hash === '#/new' && !!document.querySelector('.down-payment')`, 'New on Invoice');
+  assert.match(await text('#view .notice'), new RegExp('^Converting quote ' + q.number + ' to an invoice\\. Check the due date'));
+  assert.equal(await evaluate(`!!document.querySelector('.doc-switch')`), false, 'the button chose: no switch while converting');
+  const filled = await evaluate(`(() => { const v = (t) => [...document.querySelectorAll('.field label')].find((l) => l.textContent.trim().replace(/ \\*$/, '') === t).control.value;
+    return [v('Name'), v('Phone'), v('Description'), v('Qty'), v('Unit price ($)'), v('Notes'), v('Due date')]; })()`);
+  assert.deepEqual(filled, ['Test Customer E', '+501 000-0005', 'Test Product H', '2', '15.00', '50% deposit to start', await evaluate(`calc.defaultDueDate(new Date())`)]);
+  await clickText('#view .notice button', 'Discard');
+  await waitFor(`!document.querySelector('#view .notice') || !/Converting/.test(document.querySelector('#view .notice').textContent)`, 'discarded');
+  assert.equal(await evaluate(`db.get('quotes', ${q.id}).then((x) => quote.status(x))`), 'open', 'backing out leaves the quote open');
+
+  // Convert again, with a $20 down payment: one save numbers the invoice and converts the quote.
+  await go('#/quote/' + q.id, `!!document.querySelector('.form-actions')`);
+  await clickText('.form-actions button', 'Convert to invoice');
+  await waitFor(`location.hash === '#/new' && !!document.querySelector('.down-payment')`, 'New on Invoice again');
+  await type('Amount paid now ($)', '20');
+  await saveForm();
+  await waitFor(`/^#\\/invoice\\/\\d+$/.test(location.hash) && !!document.querySelector('.summary-head')`, 'the invoice', 10000);
+  const id = await evaluate(`Number(location.hash.split('/')[2])`);
+  assert.match(await text('.detail-link'), new RegExp('From quote ' + q.number));
+  const r = await evaluate(`(async () => {
+    const inv = await db.get('receipts', ${id});
+    const qq = await db.get('quotes', ${q.id});
+    return { kind: inv.kind, quoteId: inv.quoteId, quoteNumber: inv.quoteNumber, day: filter.dayString(new Date(inv.date)), today: filter.dayString(new Date()),
+      due: inv.dueDate, defaultDue: calc.defaultDueDate(new Date()), prices: inv.lines.map((l) => l.unitCents), total: inv.totalCents, notes: inv.notes,
+      payments: inv.payments.map((p) => [p.ref, p.amountCents]), number: inv.number,
+      quote: [quote.status(qq), qq.receiptId, qq.receiptNumber, !!qq.convertedAt] };
+  })()`);
+  assert.equal(r.kind, 'invoice');
+  assert.deepEqual([r.quoteId, r.quoteNumber], [q.id, q.number]);
+  assert.equal(r.day, r.today, 'dated today, not on the quote date');
+  assert.equal(r.due, r.defaultDue, 'the default due date');
+  assert.deepEqual(r.prices, [1500, 1200], 'the quote prices');
+  assert.equal(r.total, 4575);
+  assert.equal(r.notes, '50% deposit to start');
+  assert.deepEqual(r.payments, [[r.number + '-P1', 2000]]);
+  assert.deepEqual(r.quote, ['converted', id, r.number, true]);
+  // The quote says what it became, and links to it.
+  await go('#/quote/' + q.id, `!!document.querySelector('.notice-ok')`);
+  assert.match(await text('.notice-ok'), new RegExp('^Converted to invoice ' + r.number));
+  assert.equal(await evaluate(`document.querySelector('.notice-ok a').getAttribute('href')`), '#/invoice/' + id);
+  assert.equal(await evaluate(`[...document.querySelectorAll('.form-actions button')].some((b) => /^Convert/.test(b.textContent))`), false);
+  assert.deepEqual(await problems(), []);
+});
+
+test('Customers: "Owes $X" under customers with open invoices; tapping it opens their invoices', async () => {
+  await evaluate(`db.putMany({ customers: [{ name: 'Test Company Ltd', phone: '', email: '', tin: '', address: '' },
+    { name: 'Test Customer B', phone: '+501 000-0022', email: '', tin: '', address: '' }] }).then(() => true)`);   // B owes nothing
+  // (Not +501 000-0002: an earlier test put that number on INV-0001, and the same number is the same customer.)
+  await go('#/customers', `document.querySelectorAll('#view .list-row').length >= 4`);
+  const rows = await evaluate(`[...document.querySelectorAll('#view .list li')].map((li) => ({
+    name: li.querySelector('.list-title-text').textContent,
+    owes: li.querySelector('.owes-link') ? li.querySelector('.owes-link').innerText.replace(/\\s+/g, ' ').trim() : '',
+    overdue: !!li.querySelector('.owes-link.is-overdue') }))`);
+  const by = (n) => rows.find((x) => x.name === n);
+  assert.deepEqual(by('Test Company Ltd'), { name: 'Test Company Ltd', owes: 'Owes $100.00 1 open invoice · overdue ›', overdue: true }, 'matched by name');
+  assert.equal(by('Test Customer A').owes, 'Owes $440.00 1 open invoice ›', 'matched by name: the invoice has another phone now');
+  assert.equal(by('Test Customer E').owes, 'Owes $25.75 1 open invoice ›', 'matched by phone');
+  assert.deepEqual(by('Test Customer B'), { name: 'Test Customer B', owes: '', overdue: false }, 'owes nothing: no button');
+  // The row still opens the customer; the button opens their invoices.
+  const companyRow = `[...document.querySelectorAll('#view .list li')].find((li) => /Test Company Ltd/.test(li.textContent))`;
+  assert.match(await evaluate(`${companyRow}.querySelector('.list-row').getAttribute('href')`), /^#\/customers\/\d+$/);
+  await evaluate(`${companyRow}.querySelector('.owes-link').click(); true`);
+  await waitFor(`location.hash === '#/invoices' && document.querySelectorAll('#view .list-row').length === 1`, 'the company invoices');
+  assert.equal(await evaluate(`document.querySelector('input[type=search]').value`), 'Test Company Ltd');
+  assert.match(await text('#view .list-row'), /^INV-0004Overdue/);
+  assert.deepEqual(await problems(), []);
+});
+
+test('Payment instructions: saved in Settings, on the invoice PDF and in WhatsApp reminders, kept through a backup', async () => {
+  const how = 'Bank: Test Bank, account 000-111';
+  await go('#/settings', `!!document.getElementById('invoices')`);
+  await type('Payment instructions', '  ' + how + '  ');
+  await evaluate(`document.querySelector('form.form .sticky-bar button').click(); true`);
+  await waitFor(`db.getSetting('paymentInstructions').then((v) => v === ${JSON.stringify(how)})`, 'saved');
+  const inv = await evaluate(`db.getAll('receipts').then((all) => all.find((r) => r.number === 'INV-0001'))`);
+  const withHow = await pdfText(`pdf.documentBlob(${JSON.stringify(inv)})`);
+  assert.ok(withHow.includes('(PAYMENT INSTRUCTIONS)') && withHow.includes('(' + how + ')'), 'on the invoice PDF');
+  const receiptPdf = await pdfText(`db.getAll('receipts').then((all) => pdf.documentBlob(all.find((r) => !calc.isInvoice(r))))`);
+  assert.equal(receiptPdf.includes('PAYMENT INSTRUCTIONS'), false, 'not on receipts');
+  await go('#/stats', `!!document.querySelector('.payments-due a.wa-btn')`);
+  const reminders = await evaluate(`[...document.querySelectorAll('.payments-due a.wa-btn')].map((a) => decodeURIComponent(a.href.split('?text=')[1]))`);
+  assert.ok(reminders.length >= 1 && reminders.every((m) => m.includes('How to pay:\n' + how)), reminders.join('\n---\n'));
+  // Export then import: kept (an optional setting, not a default one).
+  assert.equal(await evaluate(`(async () => { const file = JSON.stringify(await backup.collect()); await backup.restore(backup.parse(file));
+    return db.getSetting('paymentInstructions'); })()`), how);
+  // Cleared: off the PDF again.
+  await go('#/settings', `!!document.getElementById('invoices')`);
+  await type('Payment instructions', '');
+  await evaluate(`document.querySelector('form.form .sticky-bar button').click(); true`);
+  await waitFor(`db.getSetting('paymentInstructions').then((v) => v === '')`, 'cleared');
+  assert.equal((await pdfText(`pdf.documentBlob(${JSON.stringify(inv)})`)).includes('PAYMENT INSTRUCTIONS'), false);
+  assert.deepEqual(await problems(), []);
+});

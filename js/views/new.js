@@ -5,9 +5,10 @@
  * payment; rules in js/calc.js). Switching keeps the customer and items typed so far.
  * The draft lives in memory (module scope), so switching tabs mid-receipt keeps it.
  * Converting a quote (startConversion, from the quote detail screen) pre-fills the draft with the
- * quote's customer and lines and remembers the quote in draft.fromQuote. Only saving the receipt
- * marks the quote Converted (db.saveConvertedReceipt, one transaction); backing out leaves it Open.
- * Converting a quote or correcting a voided receipt always makes a receipt, so the switch is hidden then.
+ * quote's customer and lines (prices kept) as a receipt or an invoice, and remembers the quote in
+ * draft.fromQuote. Only saving marks the quote Converted (db.saveConvertedReceipt, one transaction);
+ * backing out leaves it Open. The switch is hidden while converting (the quote screen's button chose)
+ * and while correcting a voided receipt (always a receipt).
  */
 (function () {
   'use strict';
@@ -32,8 +33,7 @@
 
   async function render(ctx) {
     const { el, setTitle } = ctx;
-    const receiptOnly = !!(draft.fromQuote || draft.replaces);
-    if (receiptOnly && draft.mode !== 'receipt') draft = editor.withMode(draft, 'receipt');
+    if (draft.replaces && draft.mode !== 'receipt') draft = editor.withMode(draft, 'receipt');
     const isInvoice = draft.mode === 'invoice';
     setTitle(isInvoice ? 'New invoice' : 'New receipt');
     // A draft kept open for days: a due date already in the past goes back to the default.
@@ -50,11 +50,13 @@
         banner = h('div', { class: 'notice', role: 'status' },
           h('span', null, 'Converting quote '),
           h('a', { href: '#/quote/' + q.id }, q.number),
-          h('span', null, ' to a receipt. Pick the payment method and save. The quote stays open until you save.'),
+          h('span', null, isInvoice
+            ? ' to an invoice. Check the due date, add any down payment and save. The quote stays open until you save.'
+            : ' to a receipt. Pick the payment method and save. The quote stays open until you save.'),
           ' ',
           h('button', {
             type: 'button', class: 'link-btn',
-            onclick: () => { draft = fresh('receipt'); el.replaceChildren(); render(ctx); },
+            onclick: () => { draft = fresh(draft.mode); el.replaceChildren(); render(ctx); },
           }, 'Discard'));
       }
     }
@@ -81,7 +83,10 @@
       save: async (input, settings) => {
         if (isInvoice) {
           // Same INV- series as receipts; the down payment (if any) is numbered -P1 in the same transaction.
-          const saved = await db.saveNewDocument('receipt', receipt.buildInvoice(input, settings));
+          const record = receipt.buildInvoice(input, settings);
+          const saved = draft.fromQuote
+            ? await db.saveConvertedReceipt(record, draft.fromQuote.id)
+            : await db.saveNewDocument('receipt', record);
           draft = fresh('invoice');
           toast('Saved ' + saved.number);
           location.hash = '#/invoice/' + saved.id + '/saved';
@@ -99,9 +104,17 @@
     });
   }
 
-  /** Start a receipt from quote q (open or expired). Replaces the current draft. */
-  function startConversion(q) {
-    draft = editor.withMode(editor.fromDocument(q, 'receipt'), 'receipt');
+  /**
+   * Start a receipt or invoice (`mode`) from quote q (open or expired), keeping its customer and prices; an invoice
+   * gets today's date, the default due date and the quote's notes. Replaces the current draft, except that converting
+   * the same quote again only changes the mode, keeping what was typed.
+   */
+  function startConversion(q, mode = 'receipt') {
+    if (draft.fromQuote && draft.fromQuote.id === q.id) {
+      draft = editor.withMode(draft, mode);
+      return;
+    }
+    draft = editor.withMode(editor.fromDocument(q, mode), mode);
     draft.fromQuote = { id: q.id, number: q.number };
   }
 
@@ -120,9 +133,9 @@
     if (!hasDraft()) draft = fresh(mode);
   }
 
-  /** The quote being converted in the current draft, or null. */
+  /** The quote being converted in the current draft ({ id, number, mode }), or null. */
   function convertingQuote() {
-    return draft.fromQuote || null;
+    return draft.fromQuote ? { ...draft.fromQuote, mode: draft.mode } : null;
   }
 
   /** True if the in-progress receipt or invoice has anything typed in it (used to hold off update reloads). */

@@ -35,6 +35,8 @@
         h('strong', null, inv.number, statusBadge(status)),
         h('span', null, receipt.formatDateTime(inv.date))),
       h('p', { class: 'detail-meta detail-due' + (status === 'overdue' ? ' is-overdue' : '') }, dueText(inv, status)),
+      inv.quoteId ? h('p', { class: 'detail-meta detail-link' },
+        'From quote ', h('a', { href: '#/quote/' + inv.quoteId }, inv.quoteNumber || 'quote')) : null,
       detail.billTo(inv.customer),
       detail.linesAndTotals(inv),
       inv.notes ? h('div', { class: 'detail-notes' },

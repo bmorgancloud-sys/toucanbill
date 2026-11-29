@@ -703,3 +703,13 @@ a.rank-name:hover { text-decoration: underline; }
 .money-table { margin-bottom: 12px; }
 .pay-table .pay-count { white-space: normal; }   /* "1 receipt + 2 payments" may wrap at the "+" (units use no-break spaces) */
 .payments-due .rank-sub { white-space: normal; }   /* "1 open invoice · 10 days overdue" wraps rather than being cut */
+/* Customers: "Owes $X" under a customer with open invoices (views/customers.js), joined to the row above */
+.has-owes .list-row { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.owes-link {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px;
+  min-height: var(--tap); margin-bottom: 8px; padding: 6px 14px;
+  border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--surface); color: var(--brand); font-weight: 600; text-decoration: none;
+}
+.owes-link.is-overdue { background: #fdecea; color: var(--danger); }
+.owes-sub { font-weight: 400; font-size: 0.875rem; }

@@ -215,6 +215,12 @@ for (const width of WIDTHS) {
     const [irow] = await assertChipRows(width, 'Invoices', 1);
     assert.deepEqual(irow.labels.map((l) => l.text), ['All', 'Unpaid', 'Overdue', 'Paid', 'Void']);
 
+    // Customers: the long-named customer with an open invoice shows "Owes $X", inside the screen and 48px+ tall.
+    await visit('#/customers');
+    const owes = await evaluate(`[...document.querySelectorAll('.owes-link')].map((a) => { const r = a.getBoundingClientRect(); return { right: r.right, h: r.height }; })`);
+    assert.ok(owes.length >= 1, 'a customer with an open invoice shows Owes');
+    for (const o of owes) assert.ok(o.right <= width + 0.5 && o.h >= 48, `Owes link fits and is 48px+ tall at ${width}px`);
+
     // An invoice's payment receipt panel open (long references), then New in invoice mode, then back to Receipt.
     await visit('#/invoice/' + ids.invoice);
     await evaluate(`document.querySelector('.payment-row .btn').click(); true`);

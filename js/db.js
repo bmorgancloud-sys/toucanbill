@@ -45,6 +45,11 @@
     autoSaveContacts: true,   // add receipt customers/items to saved Customers/Products (autosave.js)
   };
 
+  // Settings that exist only once the user fills them in: never written by ensureDefaults (so an update writes
+  // nothing to the database), read as undefined until saved, and kept by backup import (replaceAll) when a file has them.
+  //   paymentInstructions: how customers can pay (bank, E-Kyash...): invoice PDFs and WhatsApp payment reminders.
+  const OPTIONAL_SETTINGS = ['paymentInstructions'];
+
   let dbPromise = null;
 
   function upgrade(idb, oldVersion, tx) {
@@ -378,12 +383,18 @@
   }
 
   /**
-   * Save a receipt made from a quote, in ONE transaction: number and add the receipt
-   * (with quoteId/quoteNumber), and mark the quote converted (convertedAt, receiptId, receiptNumber).
-   * Refused if the quote is gone, already converted or cancelled. Returns the saved receipt.
+   * Save a receipt or invoice made from a quote, in ONE transaction: number and add it (with quoteId/quoteNumber),
+   * and mark the quote converted (convertedAt, receiptId, receiptNumber). An invoice must pass calc.validateInvoice
+   * and its down payment gets its reference ("INV-0042-P1") here too. Refused if the quote is gone, already converted
+   * or cancelled. Returns the saved record.
    */
   async function saveConvertedReceipt(record, quoteId, now = new Date()) {
     record = receipt.withTotals(record); // recalculated from the lines, never trusted
+    const invoice = calc.isInvoice(record);
+    if (invoice) {
+      const err = calc.validateInvoice(record);
+      if (err) throw new Error('Not saved: ' + err);
+    }
     const idb = await open();
     const tx = idb.transaction(['settings', 'receipts', 'quotes'], 'readwrite');
     const done = txDone(tx);
@@ -392,6 +403,7 @@
     try { assertQuoteActive(tx, q, 'converted'); } catch (err) { await done.catch(() => {}); throw err; }
     const number = await takeNumber(tx.objectStore('settings'), 'receipt');
     const doc = { ...record, number, quoteId: q.id, quoteNumber: q.number };
+    if (invoice) doc.payments = doc.payments.map((p, i) => ({ ...p, ref: number + '-P' + (i + 1) }));
     delete doc.id;
     const id = await promisify(tx.objectStore('receipts').add(doc));
     quotes.put({ ...q, convertedAt: now.toISOString(), receiptId: id, receiptNumber: number });
@@ -433,6 +445,9 @@
       for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
         const v = Object.prototype.hasOwnProperty.call(data.settings || {}, key) ? data.settings[key] : value;
         settings.put({ key, value: v });
+      }
+      for (const key of OPTIONAL_SETTINGS) {
+        if (Object.prototype.hasOwnProperty.call(data.settings || {}, key)) settings.put({ key, value: data.settings[key] });
       }
       for (const type of Object.keys(DOC_TYPES)) {
         settings.put({ key: 'counter_' + type, value: (data.counters && data.counters[type]) || 0 });
@@ -479,6 +494,7 @@
     startDemo,
     STORES,
     DEFAULT_SETTINGS,
+    OPTIONAL_SETTINGS,
     open,
     get, getAll, getAllByIndex, count, put, putMany, remove, clear,
     getSetting, setSetting, setSettings, getSettings, ensureDefaults,
