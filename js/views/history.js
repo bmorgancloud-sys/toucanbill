@@ -1,7 +1,8 @@
 /*
  * views/history.js: saved receipts list (#/history) with search, date and status filters,
  * a count/total summary (voided receipts excluded from the total) and a backup reminder.
- * Matching logic lives in js/filter.js. Receipt detail is views/receipt.js (#/receipt/<id>).
+ * A Receipts / Invoices switch at the top leads to the invoice list (views/invoices.js, #/invoices); invoices
+ * are not listed here. Matching logic lives in js/filter.js. Receipt detail is views/receipt.js (#/receipt/<id>).
  */
 (function () {
   'use strict';
@@ -11,6 +12,19 @@
 
   // Kept across visits, so coming back from a receipt shows the same results.
   const state = { query: '', preset: 'all', fromDay: '', toDay: '', status: 'all' };
+
+  /** Receipts / Invoices: the two halves of the History tab (#/history and #/invoices). */
+  function listSwitch(active) {
+    return h('fieldset', { class: 'segmented segmented-2 list-switch' },
+      h('legend', { class: 'visually-hidden' }, 'Receipts or invoices'),
+      [['receipts', 'Receipts', '#/history'], ['invoices', 'Invoices', '#/invoices']].map(([id, label, hash]) => [
+        h('input', {
+          type: 'radio', name: 'history-list', id: 'list-' + id, value: id, checked: id === active,
+          onchange: () => { location.hash = hash; },
+        }),
+        h('label', { for: 'list-' + id }, label),
+      ]));
+  }
 
   function row(r) {
     return h('li', null,
@@ -34,13 +48,15 @@
   async function render({ el, params }) {
     if (params.length) { ui.replaceRoute('#/receipt/' + encodeURIComponent(params[0])); return; } // old links
 
-    const [all, lastBackupAt] = await Promise.all([db.getAll('receipts'), db.getSetting('lastBackupAt')]);
+    const [records, lastBackupAt] = await Promise.all([db.getAll('receipts'), db.getSetting('lastBackupAt')]);
+    const all = records.filter((r) => !calc.isInvoice(r));   // invoices have their own list
+    el.append(listSwitch('receipts'));
     if (!all.length) {
-      el.append(empty('No receipts yet.'), h('a', { class: 'btn btn-block', href: '#/new' }, 'New receipt'));
+      el.append(empty('No receipts yet.'), h('a', { class: 'btn btn-block', href: '#/new', onclick: () => Views.new.prefer('receipt') }, 'New receipt'));
       return;
     }
 
-    const banner = safety.backupBanner(lastBackupAt, all.length);
+    const banner = safety.backupBanner(lastBackupAt, records.length);
     if (banner) el.append(banner);
 
     // ---- Controls ----
@@ -96,5 +112,5 @@
     update();
   }
 
-  (window.Views = window.Views || {}).history = { render };
+  (window.Views = window.Views || {}).history = { render, listSwitch };
 })();

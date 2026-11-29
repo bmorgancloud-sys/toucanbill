@@ -673,3 +673,43 @@ a.rank-name:hover { text-decoration: underline; }
 .error-bar-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 4px; }
 @media (min-width: 420px) { .error-bar-actions { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .storage-warn { color: var(--danger); font-weight: 600; }
+
+/* ---- Invoices (views/new.js switch, js/editor.js invoice mode, views/invoice.js) ---- */
+/* Receipt (paid now) / Invoice (pay later): two-line labels, after the generic one-line .segmented rules. */
+.doc-switch { margin-bottom: 12px; }
+.doc-switch label { flex-direction: column; gap: 0; min-height: 56px; line-height: 1.2; white-space: normal; text-align: center; }
+.doc-switch label small { font-weight: 400; font-size: 0.8125rem; }
+.down-payment h3 { margin: 20px 0 2px; font-size: 0.9375rem; }
+.down-payment > .field-hint { margin: 0 0 12px; }
+.down-payment .segmented, #record-payment .segmented { margin-bottom: 16px; }
+.phone-warning { margin: -4px 0 16px; font-size: 0.875rem; }
+.detail-due.is-overdue { color: var(--danger); font-weight: 600; }
+.totals .balance-due td { color: var(--brand); }
+.payment-list { list-style: none; margin: 0 0 12px; padding: 0; border-top: 1px solid var(--border); }
+.payment-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.payment-main { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.payment-ref { font-weight: 600; overflow-wrap: anywhere; }
+.payment-end { display: flex; align-items: center; gap: 10px; flex: none; }
+.payment-end .btn { min-height: var(--tap); }
+.payment-share { flex: 1 0 100%; display: grid; gap: 8px; }
+
+/* History: Receipts / Invoices switch (views/history.js, views/invoices.js) */
+.list-switch { margin-bottom: 12px; }
+.list-sub.list-overdue { color: var(--danger); font-weight: 600; }
+/* Stats: Owed to you and Payments due (views/stats.js); Daily summary money in (views/summary.js) */
+.owed-tile { margin: 12px 0; }
+.payments-due .rank-list li { gap: 8px; }
+.add-phone { flex: none; min-height: var(--tap); padding: 0 10px; }
+.money-table { margin-bottom: 12px; }
+.pay-table .pay-count { white-space: normal; }   /* "1 receipt + 2 payments" may wrap at the "+" (units use no-break spaces) */
+.payments-due .rank-sub { white-space: normal; }   /* "1 open invoice · 10 days overdue" wraps rather than being cut */
+/* Customers: "Owes $X" under a customer with open invoices (views/customers.js), joined to the row above */
+.has-owes .list-row { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.owes-link {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px;
+  min-height: var(--tap); margin-bottom: 8px; padding: 6px 14px;
+  border: 1px solid var(--border); border-top: 0; border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--surface); color: var(--brand); font-weight: 600; text-decoration: none;
+}
+.owes-link.is-overdue { background: #fdecea; color: var(--danger); }
+.owes-sub { font-weight: 400; font-size: 0.875rem; }

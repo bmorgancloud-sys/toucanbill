@@ -2,9 +2,10 @@
  * views/quote.js: one saved quote (#/quote/<id>). Routes #/quote/new and #/quote/<id>/edit
  * go to the quote editor (views/quote-edit.js).
  *
- * Buttons: Share PDF, Download PDF, Edit and Cancel quote (open/expired only) and Convert to receipt,
- * which pre-fills New Receipt (Views.new.startConversion); the quote only becomes Converted when that
- * receipt is saved. Expired quotes warn before converting. Converted quotes link to their receipt.
+ * Buttons: Share PDF, Download PDF, Edit and Cancel quote (open/expired only), and Convert to receipt / Convert
+ * to invoice, which pre-fill New in that mode (Views.new.startConversion, the quote's prices kept); the quote only
+ * becomes Converted when that receipt or invoice is saved. Expired quotes warn before converting. Converted quotes
+ * link to what they became.
  */
 (function () {
   'use strict';
@@ -16,11 +17,12 @@
     return h('span', { class: 'badge ' + BADGE[status] }, quote.statusLabel(status));
   }
 
-  function statusNotice(q, status) {
+  function statusNotice(q, status, became) {
     if (status === 'converted') {
+      const invoice = calc.isInvoice(became);
       return h('div', { class: 'notice notice-ok', role: 'status' },
-        h('span', null, 'Converted to '),
-        h('a', { href: '#/receipt/' + q.receiptId }, q.receiptNumber || 'receipt'),
+        h('span', null, 'Converted to ' + (invoice ? 'invoice ' : '')),
+        h('a', { href: (invoice ? '#/invoice/' : '#/receipt/') + q.receiptId }, q.receiptNumber || 'receipt'),
         h('span', null, q.convertedAt ? ' on ' + receipt.formatDate(q.convertedAt) + '.' : '.'),
         h('div', null, 'This quote is read-only.'));
     }
@@ -62,6 +64,7 @@
     setTitle(q.number);
     const status = quote.status(q);
     const active = quote.isActive(q);
+    const became = status === 'converted' && q.receiptId ? await db.get('receipts', q.receiptId) : null;
 
     if (params[1] === 'saved') {
       history.replaceState(null, '', '#/quote/' + q.id);
@@ -74,35 +77,37 @@
       shareText: 'Quotation ' + q.number + (status === 'cancelled' ? ' (CANCELLED)' : '') + ': ' + money.formatCents(q.totalCents),
     });
     const convertBtn = active ? h('button', { type: 'button', class: 'btn btn-secondary btn-block' }, 'Convert to receipt') : null;
+    const invoiceBtn = active ? h('button', { type: 'button', class: 'btn btn-secondary btn-block' }, 'Convert to invoice') : null;
     const editBtn = active ? h('a', { class: 'btn btn-secondary btn-block', href: '#/quote/' + q.id + '/edit' }, 'Edit') : null;
     const cancelBtn = active ? h('button', { type: 'button', class: 'btn btn-danger-outline btn-block' }, 'Cancel quote') : null;
 
     el.append(...[
-      statusNotice(q, status),
+      statusNotice(q, status, became),
       detail.businessCard(q.business),
       quoteCard(q, status),
       h('div', { class: 'form-actions' },
-        share.nodes, convertBtn, editBtn,
+        share.nodes, convertBtn, invoiceBtn, editBtn,
         h('a', { class: 'btn btn-secondary btn-block', href: '#/quote/new' }, 'New quote'),
         cancelBtn),
     ].filter(Boolean));
 
-    if (convertBtn) {
-      convertBtn.addEventListener('click', async () => {
-        const fresh = await db.get('quotes', q.id);
-        if (!fresh || !quote.isActive(fresh)) { toast('This quote can no longer be converted'); return; }
-        if (quote.status(fresh) === 'expired'
-          && !(await ui.confirm('This quote expired on ' + receipt.formatDay(fresh.validUntil) + '. Convert anyway?',
-            { okText: 'Convert anyway' }))) return;
-        const newView = window.Views.new;
-        const current = newView.convertingQuote();
-        if (newView.hasDraft() && !(current && current.id === fresh.id)
-          && !(await ui.confirm('New Receipt has an unsaved receipt. Replace it with this quote?',
-            { okText: 'Replace', danger: true }))) return;
-        if (!(current && current.id === fresh.id)) newView.startConversion(fresh);
-        location.hash = '#/new';
-      });
+    /** Open New as a receipt or an invoice (`mode`) pre-filled from this quote. Saving it converts the quote. */
+    async function convert(mode) {
+      const fresh = await db.get('quotes', q.id);
+      if (!fresh || !quote.isActive(fresh)) { toast('This quote can no longer be converted'); return; }
+      if (quote.status(fresh) === 'expired'
+        && !(await ui.confirm('This quote expired on ' + receipt.formatDay(fresh.validUntil) + '. Convert anyway?',
+          { okText: 'Convert anyway' }))) return;
+      const newView = window.Views.new;
+      const current = newView.convertingQuote();
+      if (newView.hasDraft() && !(current && current.id === fresh.id)
+        && !(await ui.confirm('New has an unsaved receipt or invoice. Replace it with this quote?',
+          { okText: 'Replace', danger: true }))) return;
+      newView.startConversion(fresh, mode);   // the same quote again: only the mode changes, typing is kept
+      location.hash = '#/new';
     }
+    if (convertBtn) convertBtn.addEventListener('click', () => convert('receipt'));
+    if (invoiceBtn) invoiceBtn.addEventListener('click', () => convert('invoice'));
 
     if (cancelBtn) {
       cancelBtn.addEventListener('click', async () => {

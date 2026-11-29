@@ -1,5 +1,5 @@
 /*
- * views/settings.js: business details, logo, GST rate, numbering, PDF page size, footer note,
+ * views/settings.js: business details, logo, GST rate, numbering, PDF page size, footer note, invoice payment instructions,
  * Backup (export/import, js/backup.js), App (version + "Check for updates", js/update.js) and a
  * Developer card that opens the demo, a separate test shop (js/demo.js), and leaves it again.
  * #/settings/backup scrolls to the Backup card.
@@ -207,8 +207,10 @@
     const inDemo = db.isDemoDb;
     async function onLoadDemo() {
       const data = demo.build();
+      const invoices = data.receipts.filter(calc.isInvoice).length;
       const what = `${data.products.length} test products, ${data.customers.length} test customers, ` +
-        `${data.receipts.length} receipts (${receipt.formatDate(demo.historyStart().toISOString())} to today) and ${data.quotes.length} quotes`;
+        `${data.receipts.length - invoices} receipts, ${invoices} invoices (${receipt.formatDate(demo.historyStart().toISOString())} to today) ` +
+        `and ${data.quotes.length} quotes`;
       const ok = await ui.confirm(inDemo
         ? `Start the demo again with fresh test data up to today: ${what}? Changes you made in the demo are replaced. Your own data is not affected.`
         : `Open the demo? It is a separate test shop with ${what}, so every screen, Stats included, has something to show. ` +
@@ -300,6 +302,10 @@
 
     const autoSave = h('input', { type: 'checkbox', checked: s.autoSaveContacts !== false });
 
+    // How customers can pay: on invoice PDFs and in WhatsApp payment reminders (an optional setting: db.OPTIONAL_SETTINGS).
+    const instructions = h('textarea', { rows: 4, maxlength: 600, placeholder: 'e.g. Bank name, account name and number; E-Kyash or DigiWallet number' });
+    instructions.value = s.paymentInstructions || '';
+
     let pageSize = pdf.PAGE_SIZES[s.pageSize] ? s.pageSize : db.DEFAULT_SETTINGS.pageSize;
     const pageSizeGroup = h('fieldset', { class: 'segmented segmented-2', 'aria-describedby': 'page-size-hint' },
       h('legend', null, 'PDF page size'),
@@ -369,6 +375,7 @@
           receiptFooter: footer.value.trim(),
           pageSize,
           autoSaveContacts: autoSave.checked,
+          paymentInstructions: instructions.value.trim(),
         });
       } catch (err) {
         safety.notSaved(err); // the form keeps everything typed
@@ -413,6 +420,11 @@
         field('Footer note', footer, { hint: 'Printed at the bottom of receipts.' }),
         checkbox('Auto-save new customers & products', autoSave,
           'When you save a receipt, add its customer and items to Customers and Products. Existing details are never overwritten.')),
+      h('section', { class: 'card', id: 'invoices' },
+        h('h2', null, 'Invoices'),
+        field('Payment instructions', instructions, {
+          hint: 'How customers can pay you. Printed on invoices and added to WhatsApp payment reminders. Leave blank to leave it off.',
+        })),
       backupSection(ctx, s.lastBackupAt),
       appSection(),
       developerSection(),

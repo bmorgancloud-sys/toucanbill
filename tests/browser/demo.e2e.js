@@ -162,18 +162,18 @@ test('Load demo data opens a separate test shop; a full Stats tab; Back to my da
   await click('#developer', 'Load demo data');
   await waitFor(`!!document.querySelector('dialog[open]')`, 'confirm dialog');
   const msg = await evaluate(`document.querySelector('dialog[open] p').textContent`);
-  const m = /separate test shop with 12 test products, 15 test customers, (\d+) receipts \(01 \w{3} \d{4} to today\) and (\d+) quotes/.exec(msg);
+  const m = /separate test shop with 12 test products, 15 test customers, (\d+) receipts, (\d+) invoices \(01 \w{3} \d{4} to today\) and (\d+) quotes/.exec(msg);
   assert.ok(m, msg);
   assert.match(msg, /Your own data stays exactly as it is/);
-  const [receipts, quotes] = [Number(m[1]), Number(m[2])];
-  assert.ok(receipts > 150 && quotes >= 8, msg);
+  const [receipts, invoices, quotes] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  assert.ok(receipts > 150 && invoices === 6 && quotes >= 8, msg);
 
   await click('dialog[open]', 'Load demo data');
   await waitFor(`!window.__old && typeof db === 'object' && db.DB_NAME === 'resibobz-demo' && !!document.querySelector('.demo-bar') && !!document.querySelector('.overview-card')`,
     'the demo, on Stats', 15000);
   assert.equal(await evaluate('location.hash'), '#/stats');
   assert.equal(await evaluate(`document.querySelector('.demo-bar span').textContent`), 'DEMO: test data only. Your own data is safe.');
-  assert.equal(await evaluate(`db.count('receipts')`), receipts, 'the counts the dialog showed');
+  assert.equal(await evaluate(`db.count('receipts')`), receipts + invoices, 'the counts the dialog showed (invoices are stored with the receipts)');
   assert.equal(await evaluate(`db.count('quotes')`), quotes);
 
   // ---- Stats: every card filled (range: Last month, always complete in the demo) ----
@@ -182,13 +182,15 @@ test('Load demo data opens a separate test shop; a full Stats tab; Back to my da
     const names = (sel) => [...document.querySelectorAll(sel + ' .rank-name')].map((e) => e.textContent);
     const cell = (card, label) => [...document.querySelectorAll(card + ' tr')].find((r) => r.textContent.startsWith(label)).lastElementChild.textContent;
     return {
-      tiles: document.querySelectorAll('.glance-tile').length,
+      tiles: document.querySelectorAll('.glance-row .glance-tile').length,
+      owed: (document.querySelector('.owed-tile .glance-total') || {}).textContent || '',
+      due: names('.payments-due').length, dueWa: document.querySelectorAll('.payments-due a.wa-btn[href^="https://wa.me/5010000"]').length,
       gstReceipts: Number(cell('.gst-card', 'Receipts')), gstZero: cell('.gst-card', 'Zero-rated sales'),
       overview: Number(cell('.overview-card', 'Receipts')),
       top: names('.top-products'), slow: names('.slow-movers').sort(), customers: names('.top-customers'),
       wa: document.querySelectorAll('.top-customers a.wa-btn[href^="https://wa.me/5010000"]').length,
       repeat: cell('.top-customers', 'Repeat customers'), sent: Number(cell('.quote-card', 'Quotes sent')),
-      follow: names('.follow-up').length, charts: document.querySelectorAll('.stats-view canvas').length,
+      charts: document.querySelectorAll('.stats-view canvas').length,
     };
   })()`);
   assert.equal(s.tiles, 3);
@@ -202,10 +204,15 @@ test('Load demo data opens a separate test shop; a full Stats tab; Back to my da
   assert.ok(s.customers.every((n) => /^Test (Customer [A-N]|Company Ltd)$/.test(n)), s.customers.join());
   assert.equal(s.wa, 10, 'a WhatsApp button per top customer, to a number that cannot exist');
   assert.match(s.repeat, /^10 · \d+%$/);
-  assert.ok(s.sent >= 5 && s.follow >= 3, JSON.stringify(s));
+  assert.ok(s.sent >= 5, JSON.stringify(s));
   assert.equal(s.charts, 2);
+  assert.match(s.owed, /^\$[1-9][\d,]*\.\d\d$/, 'Owed to you');
+  assert.ok(s.due === 4 && s.dueWa === 4, 'Payments due: 4 customers, each with a WhatsApp reminder: ' + JSON.stringify(s));
 
   // ---- The other screens: only test names, none of the old sample data ----
+  await go('#/invoices', `document.querySelectorAll('#view .list-row').length === ${invoices}`);
+  assert.deepEqual(await evaluate(`[...new Set([...document.querySelectorAll('#view .list-row .badge')].map((b) => b.textContent))].sort()`),
+    ['Overdue', 'Paid', 'Part paid', 'Unpaid']);
   await go('#/history', `document.querySelectorAll('#view .list-row').length === ${receipts}`);
   const hist = await evaluate(`({ voids: document.querySelectorAll('#view .badge-void').length, text: document.getElementById('view').textContent })`);
   assert.ok(hist.voids >= 1);
@@ -248,7 +255,7 @@ test('Load demo data opens a separate test shop; a full Stats tab; Back to my da
       lines: [{ description: 'Test Product A', qtyMilli: 1000, unitCents: 350, zeroRated: false }] }, s));
     return r.number;
   })()`);
-  assert.equal(saved, 'INV-' + String(receipts + 1).padStart(4, '0'));
+  assert.equal(saved, 'INV-' + String(receipts + invoices + 1).padStart(4, '0'), 'invoices share the INV- series');
 
   // "Reload demo data" starts again: fresh data, the receipt saved in the demo is gone.
   await go('#/settings', `!!document.getElementById('developer')`);
@@ -256,7 +263,8 @@ test('Load demo data opens a separate test shop; a full Stats tab; Back to my da
   await waitFor(`!!document.querySelector('dialog[open]')`, 'confirm dialog');
   const msg2 = await evaluate(`document.querySelector('dialog[open] p').textContent`);
   assert.match(msg2, /^Start the demo again with fresh test data up to today: .* Your own data is not affected\.$/);
-  const again = Number(/(\d+) receipts/.exec(msg2)[1]);
+  const m2 = /(\d+) receipts, (\d+) invoices/.exec(msg2);
+  const again = Number(m2[1]) + Number(m2[2]);
   await click('dialog[open]', 'Reload demo data');
   await waitFor(`!window.__old && typeof db === 'object' && db.DB_NAME === 'resibobz-demo' && !!document.querySelector('.overview-card')`, 'the demo again', 15000);
   assert.equal(await evaluate(`db.count('receipts')`), again, 'replaced, not added to: the receipt saved in the demo is gone');

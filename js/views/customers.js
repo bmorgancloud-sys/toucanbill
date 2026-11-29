@@ -3,14 +3,26 @@
  *
  * Customer: { id, name, phone, email, address, tin, createdAt, updatedAt }
  * Receipts copy customer details, so editing or deleting a customer never changes past receipts.
+ * A customer with open invoices shows "Owes $X" under their row (matched like Stats > Payments due: phone first,
+ * then name); tapping it opens their invoices (History > Invoices, filtered).
  */
 (function () {
   'use strict';
   const { h, field, setError, toast, confirm, byName, replaceRoute, empty } = ui;
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+  /** "Owes $140.00 · 2 open invoices (overdue)", its own tap target under the customer's row. */
+  function owesLink(c, owes) {
+    return h('a', { class: 'owes-link' + (owes.overdueCents ? ' is-overdue' : ''), href: '#/invoices',
+      onclick: () => window.Views.invoices.filterTo(owes.name || c.name) },
+      h('span', { class: 'owes-amount' }, 'Owes ' + money.formatCents(owes.owedCents)),
+      h('span', { class: 'owes-sub' }, plural(owes.count, 'open invoice') + (owes.overdueCents ? ' · overdue' : '') + ' ›'));
+  }
 
   async function renderList({ el }) {
-    const customers = await db.getAll('customers');
+    const [customers, records] = await Promise.all([db.getAll('customers'), db.getAll('receipts')]);
     customers.sort(byName);
+    const groups = calc.customerBalances(records, new Date(), { customers });
 
     const list = h('ul', { class: 'list' });
     const search = h('input', {
@@ -24,12 +36,15 @@
       const rows = customers.filter((c) => !needle
         || c.name.toLowerCase().includes(needle)
         || (digits && (c.phone || '').replace(/\D/g, '').includes(digits)));
-      list.replaceChildren(...rows.map((c) =>
-        h('li', null,
+      list.replaceChildren(...rows.map((c) => {
+        const owes = calc.balanceFor(c, groups);
+        return h('li', { class: owes ? 'has-owes' : null },
           h('a', { class: 'list-row', href: '#/customers/' + c.id },
             h('span', { class: 'list-main' },
               h('span', { class: 'list-title' }, h('span', { class: 'list-title-text' }, c.name)),
-              h('span', { class: 'list-sub' }, [c.phone, c.email].filter(Boolean).join(' · ') || null))))));
+              h('span', { class: 'list-sub' }, [c.phone, c.email].filter(Boolean).join(' · ') || null))),
+          owes ? owesLink(c, owes) : null);
+      }));
       if (!rows.length) {
         list.append(h('li', null, empty(customers.length ? 'No customers match.' : 'No customers yet. Tap + to add one.')));
       }

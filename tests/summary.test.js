@@ -166,3 +166,49 @@ test('summaryText and pdfFileName', () => {
   assert.match(text, /1 voided, not counted/);
   assert.equal(summary.pdfFileName(s), 'daily-summary-2026-11-20.pdf');
 });
+
+// ---- The drawer with invoices (js/calc.js) ----
+//
+// 20 Nov: R  receipt, cash, 1 x $10.00 std                     total 1125
+//         I  invoice issued 20 Nov, $300.00 zero-rated         $100 down (cash) + $50 later that day (card)
+//         E  invoice issued 15 Nov, $200.00 zero-rated         $80 paid on 20 Nov (transfer), $20 on 21 Nov (cash)
+//         V  invoice issued 15 Nov, VOID                        $40 paid on 20 Nov: left out with it
+// Sales 1125 + 30000 = 31125; on credit 30000 - 15000 = 15000; received 8000; money in 31125 - 15000 + 8000 = 24125
+// By method: cash 1 receipt + 1 payment = 11125, card 1 payment = 5000, transfer 1 payment = 8000 (sum 24125)
+test('the drawer with invoices: sales - on credit + payments received = money in, by method', () => {
+  const calc = require('../js/calc.js');
+  const inv = (when, cents, number, payments, extra = {}) => ({
+    ...receipt.buildInvoice({ customer: { name: 'Test Customer A', phone: '' }, lines: [line('Test Product F', 1, cents, true)],
+      dueDate: '2026-12-31', notes: '', downPayment: null }, RATE_NOW, when),
+    id: nextId++, number, payments: payments.map(([date, amountCents, method], i) => ({ ref: number + '-P' + (i + 1), date, amountCents, method, note: '', at: '' })),
+    ...extra,
+  });
+  const records = [
+    sale(at(20, 10), 'cash', [line('Soda', 1, 1000)]),
+    inv(at(20, 11), 30000, 'INV-0101', [['2026-11-20', 10000, 'cash'], ['2026-11-20', 5000, 'card']]),
+    inv(at(15, 9), 20000, 'INV-0102', [['2026-11-20', 8000, 'transfer'], ['2026-11-21', 2000, 'cash']]),
+    inv(at(15, 9), 9000, 'INV-0103', [['2026-11-20', 4000, 'cash']], { voided: true }),
+  ];
+  for (const r of records.filter(calc.isInvoice)) assert.equal(calc.validateInvoice(r), null, r.number);
+  const s = summary.daily(records, '2026-11-20');
+  const d = s.drawer;
+  assert.deepEqual([s.count, s.totalCents], [2, 31125], 'sales: the receipt and the invoice issued that day');
+  assert.deepEqual([d.salesCents, d.onCreditCents, d.receivedCents, d.drawerCents, d.invoiceCount], [31125, 15000, 8000, 24125, 1]);
+  assert.deepEqual(d.byMethod.map((m) => [m.id, m.receipts, m.payments, m.totalCents]),
+    [['cash', 1, 1, 11125], ['card', 0, 1, 5000], ['transfer', 0, 1, 8000]]);
+  assert.equal(d.byMethod.reduce((n, m) => n + m.totalCents, 0), d.drawerCents, 'the methods add up to the money in');
+  assert.deepEqual(d.received.map((p) => [p.ref, p.amountCents, p.invoice.number]), [['INV-0102-P1', 8000, 'INV-0102']]);
+  assert.deepEqual(s.byPayment.map((p) => [p.id, p.count, p.totalCents]), [['cash', 1, 1125], ['card', 0, 0], ['transfer', 0, 0]], 'byPayment: receipts only');
+  assert.equal(summary.involvesInvoices(d), true);
+  const text = summary.summaryText(s, 'Test Shop');
+  assert.match(text, /Receipts: 1\nInvoices: 1\n/);
+  assert.match(text, /On credit \(not in the drawer\): \$150\.00\nPayments received on earlier invoices: \$80\.00\nMoney in: BZD \$241\.25\n\nCash: 2 · \$111\.25\nCard: 1 · \$50\.00\nTransfer: 1 · \$80\.00/);
+  // The next day: no sales, $20 received on the 15 Nov invoice.
+  const next = summary.daily(records, '2026-11-21');
+  assert.deepEqual([next.count, next.drawer.salesCents, next.drawer.receivedCents, next.drawer.drawerCents], [0, 0, 2000, 2000]);
+  // A day with receipts only: no invoice lines, the drawer is the receipts by method.
+  const plain = summary.daily([sale(at(22, 9), 'card', [line('Soda', 2, 1000)])], '2026-11-22');
+  assert.equal(summary.involvesInvoices(plain.drawer), false);
+  assert.equal(plain.drawer.drawerCents, plain.totalCents);
+  assert.doesNotMatch(summary.summaryText(plain, ''), /Invoices|On credit|Money in/);
+});

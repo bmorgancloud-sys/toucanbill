@@ -105,7 +105,16 @@ test.before(async () => {
       await db.saveNewDocument('receipt', receipt.buildReceipt({ customer: { name: '${LONG}${LONG}', phone: '' }, paymentMethod: 'card',
         lines: [{ description: '${LONG}', qtyMilli: 99000, unitCents: 9876543210, zeroRated: false }] }, s, new Date()));
     }
-    return { receipt: r.id, product: pid, customer: cid, quote: q.id };
+    // Invoices: one part paid with long names, notes and payment references; one with nothing paid (full editor).
+    const inv = await db.saveNewDocument('receipt', receipt.buildInvoice({
+      customer: { name: 'Hardware${LONG}${LONG}Limited', phone: '622-9887', tin: '000123456789000123456789', address: '${LONG}' },
+      lines: [{ description: '${LONG}${LONG}', qtyMilli: 123456, unitCents: 9876543210, zeroRated: false }],
+      dueDate: '2099-12-31', notes: '${LONG}${LONG} notes', downPayment: { amountCents: 123456789, method: 'transfer' },
+    }, s, new Date()));
+    await db.recordPayment(inv.id, { amountCents: 987654321, method: 'card', date: filter.dayString(new Date()), note: '${LONG}${LONG}' });
+    const open = await db.saveNewDocument('receipt', receipt.buildInvoice({ customer: { name: 'Kim', phone: '' }, dueDate: calc.defaultDueDate(new Date()),
+      notes: '', lines: [{ description: 'Pizza', qtyMilli: 1000, unitCents: 500, zeroRated: false }], downPayment: null }, s, new Date()));
+    return { receipt: r.id, product: pid, customer: cid, quote: q.id, invoice: inv.id, openInvoice: open.id };
   })()`);
 });
 
@@ -132,6 +141,11 @@ for (const width of WIDTHS) {
       ['#/quote/new', 'Quote editor (new)'],
       ['#/summary/' + require('../../js/summary.js').dayOf(new Date()), 'Daily summary (demo data)'],
       ['#/summary/2020-01-01', 'Daily summary (empty)'],
+      ['#/invoices', 'Invoices list'],
+      ['#/invoice/' + ids.invoice, 'Invoice (part paid, long names)'],
+      ['#/invoice/' + ids.invoice + '/edit', 'Invoice edit (paid: due date, notes, phone)'],
+      ['#/invoice/' + ids.openInvoice, 'Invoice (unpaid)'],
+      ['#/invoice/' + ids.openInvoice + '/edit', 'Invoice editor (unpaid)'],
       ['#/stats', 'Stats (custom range)'],
     ];
     // Stats with the Custom range open, so the From/To row is measured too.
@@ -187,11 +201,37 @@ for (const width of WIDTHS) {
     assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, `date chips are equal width: ${widths}`);
     assert.ok(await evaluate(`!document.querySelector('.date-range').hidden`), 'Custom shows the From/To inputs');
 
-    // Every status button visible.
-    const buttons = await evaluate(`[...document.querySelectorAll('.segmented:not(.chips) label')].map((l) => l.getBoundingClientRect().right)`);
+    // Every status button visible, and both halves of the Receipts / Invoices switch.
+    const buttons = await evaluate(`[...document.querySelectorAll('.segmented:not(.chips):not(.list-switch) label')].map((l) => l.getBoundingClientRect().right)`);
     assert.equal(buttons.length, 3);
     for (const right of buttons) assert.ok(right <= width, `status button ends at ${right}px, past ${width}px`);
+    const halves = await evaluate(`[...document.querySelectorAll('.list-switch label')].map((l) => ({ text: l.textContent, right: l.getBoundingClientRect().right, h: l.getBoundingClientRect().height, cut: l.scrollWidth > l.clientWidth }))`);
+    assert.deepEqual(halves.map((x) => x.text), ['Receipts', 'Invoices']);
+    for (const x of halves) assert.ok(x.right <= width && x.h >= 48 && !x.cut, `switch "${x.text}" fits, 48px+ tall, not cut at ${width}px`);
     await evaluate(`document.getElementById('date-all').click(); true`);
+
+    // Invoices list: one status chip row, every label whole.
+    await visit('#/invoices');
+    const [irow] = await assertChipRows(width, 'Invoices', 1);
+    assert.deepEqual(irow.labels.map((l) => l.text), ['All', 'Unpaid', 'Overdue', 'Paid', 'Void']);
+
+    // Customers: the long-named customer with an open invoice shows "Owes $X", inside the screen and 48px+ tall.
+    await visit('#/customers');
+    const owes = await evaluate(`[...document.querySelectorAll('.owes-link')].map((a) => { const r = a.getBoundingClientRect(); return { right: r.right, h: r.height }; })`);
+    assert.ok(owes.length >= 1, 'a customer with an open invoice shows Owes');
+    for (const o of owes) assert.ok(o.right <= width + 0.5 && o.h >= 48, `Owes link fits and is 48px+ tall at ${width}px`);
+
+    // An invoice's payment receipt panel open (long references), then New in invoice mode, then back to Receipt.
+    await visit('#/invoice/' + ids.invoice);
+    await evaluate(`document.querySelector('.payment-row .btn').click(); true`);
+    await page.waitFor(`!!document.querySelector('.payment-share:not([hidden]) button')`, 'payment receipt panel');
+    await assertFits(width, 'Invoice with a payment receipt panel open');
+    await visit('#/new');
+    await evaluate(`document.querySelector('label[for="kind-invoice"]').click(); true`);
+    await page.waitFor(`!!document.querySelector('.down-payment')`, 'invoice mode');
+    await assertFits(width, 'New Invoice');
+    await evaluate(`document.querySelector('label[for="kind-receipt"]').click(); true`);
+    await page.waitFor(`!!document.getElementById('pay-cash')`, 'receipt mode');
 
     // New Receipt with a long description typed in.
     await visit('#/new');

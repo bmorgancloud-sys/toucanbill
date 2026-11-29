@@ -39,6 +39,7 @@
       el.append(empty('This receipt no longer exists.'), h('a', { class: 'btn btn-secondary btn-block', href: '#/history' }, 'Back to history'));
       return;
     }
+    if (calc.isInvoice(r)) { ui.replaceRoute('#/invoice/' + r.id); return; }   // invoices have their own screen
     setTitle(r.number);
 
     // Just saved from New Receipt: say so once, then drop "/saved" so a reload doesn't repeat it.

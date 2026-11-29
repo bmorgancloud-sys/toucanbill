@@ -1,9 +1,10 @@
 // Run with: node --test tests/
 // The demo (Settings > Developer > Load demo data, js/demo.js): obviously fake test data, with receipts from
-// the 1st of last month to now and quotes, so every Stats card has something to show. Records have the
-// same shape the app saves (and pass backup validation).
+// the 1st of last month to now, quotes and invoices, so every Stats card has something to show. Records have
+// the same shape the app saves (and pass backup validation).
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const calc = require('../js/calc.js');
 const demo = require('../js/demo.js');
 const receipt = require('../js/receipt.js');
 const quote = require('../js/quote.js');
@@ -70,7 +71,12 @@ test('receipts every day from the 1st of last month to now, numbered in date ord
     assert.equal(x.number, 'INV-' + String(i + 1).padStart(4, '0'));
     if (i) assert.ok(r[i - 1].date <= x.date, x.number + ' in date order');
     assert.equal(x.type, 'receipt');
-    assert.ok(['cash', 'card', 'transfer'].includes(x.paymentMethod));
+    if (calc.isInvoice(x)) {
+      assert.equal(calc.validateInvoice(x), null, x.number);
+      x.payments.forEach((p, k) => assert.equal(p.ref, x.number + '-P' + (k + 1), x.number));
+    } else {
+      assert.ok(['cash', 'card', 'transfer'].includes(x.paymentMethod));
+    }
     assert.equal(x.gstRateBp, 1250);
     assert.equal(x.business.name, 'Test Store');
     assert.match(x.footer, /test receipt/);
@@ -93,8 +99,26 @@ test('receipts every day from the 1st of last month to now, numbered in date ord
   assert.ok(voided.length >= 1 && voided.length <= r.length * 0.03, voided.length + ' voided');
   for (const v of voided) assert.ok(v.voidReason && v.voidedAt >= v.date);
   assert.ok(voided.some((v) => day(v.date) === '2026-11-23'), 'a voided receipt two days ago');
-  assert.deepEqual([...new Set(r.map((x) => x.paymentMethod))].sort(), ['card', 'cash', 'transfer']);
+  assert.deepEqual([...new Set(r.filter((x) => !calc.isInvoice(x)).map((x) => x.paymentMethod))].sort(), ['card', 'cash', 'transfer']);
   assert.ok(r.some((x) => x.lines.some((l) => l.zeroRated)) && r.some((x) => x.lines.some((l) => !l.zeroRated)));
+});
+
+test('six invoices: paid, part paid, overdue and unpaid, so Owed to you and Payments due are full', () => {
+  const invoices = D.receipts.filter(calc.isInvoice);
+  assert.equal(invoices.length, 6);
+  assert.deepEqual(invoices.map((i) => calc.status(i, NOW)).sort(), ['overdue', 'overdue', 'paid', 'paid', 'partial', 'unpaid']);
+  assert.ok(invoices.every((i) => /^Test (Customer [A-I]|Company Ltd)$/.test(i.customer.name) && !calc.needsPhone(i.customer)), 'regulars with phones');
+  const owed = calc.owedSummary(invoices, NOW);
+  assert.ok(owed.owedCents > 0 && owed.overdueCents > 0 && owed.overdueCents < owed.owedCents, JSON.stringify(owed));
+  const due = calc.customerBalances(D.receipts, NOW, { customers: D.customers });
+  assert.equal(due.length, 4, 'Test Company Ltd (two invoices), D, A and C owe money');
+  assert.ok(due[0].daysOverdue >= 10, 'most overdue first');
+  assert.ok(due.every((g) => receipt.whatsappNumber(g.phone)), 'every row has a WhatsApp reminder');
+  assert.match(calc.reminderText(due[0], { businessName: 'Test Store' }), /^Hi Test, a friendly reminder from Test Store about your open invoices?:\n\nINV-\d{4}, due /);
+  // Invoices are sales on their own date; their payments are not.
+  const gst = stats.gstSummary(D.receipts, stats.defaultGstMonth(NOW));
+  const month = D.receipts.filter((r) => summary.counts(r) && day(r.date).startsWith('2026-10'));   // local days, as the app counts
+  assert.equal(gst.gstCents, month.reduce((n, r) => n + r.gstCents, 0), 'monthly GST = receipts + non-void invoices');
 });
 
 test('every Stats card has something to show at 3:30 pm on 25 Nov', () => {
@@ -164,6 +188,10 @@ test('on any day of the year: history from the 1st of last month, slow movers, a
     const r = d.receipts;
     assert.equal(day(r[0].date), day(start), 'starts on the 1st of last month' + at);
     assert.ok([...r, ...d.quotes].every((x) => new Date(x.date) <= now), 'nothing in the future' + at);
+    // The six invoices: every status, payments never in the future, all valid.
+    const invoices = r.filter(calc.isInvoice);
+    assert.deepEqual(invoices.map((i) => calc.status(i, now)).sort(), ['overdue', 'overdue', 'paid', 'paid', 'partial', 'unpaid'], 'invoice statuses' + at);
+    assert.ok(invoices.every((i) => calc.validateInvoice(i) === null && i.payments.every((p) => p.date <= today)), 'valid invoices' + at);
     const perDay = new Map();
     for (const x of r) perDay.set(day(x.date), (perDay.get(day(x.date)) || 0) + 1);
     for (let t = start; day(t) < today; t = addDays(t, 1)) assert.ok(perDay.get(day(t)) >= 2, day(t) + at);

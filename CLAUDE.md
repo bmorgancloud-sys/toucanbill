@@ -60,7 +60,7 @@ Object stores:
 
 | Store       | Key                    | Notes                                    |
 |-------------|------------------------|------------------------------------------|
-| `settings`  | `key` (string)         | Key/value pairs, e.g. `business`, `logo`, `gstRateBp`, `receiptPrefix`, `pageSize`, `autoSaveContacts`, counters |
+| `settings`  | `key` (string)         | Key/value pairs, e.g. `business`, `logo`, `gstRateBp`, `receiptPrefix`, `pageSize`, `autoSaveContacts`, counters; optional `paymentInstructions` (see Invoices) |
 | `products`  | `id` (auto-increment)  | index: `name`                            |
 | `customers` | `id` (auto-increment)  | index: `name`                            |
 | `receipts`  | `id` (auto-increment)  | indexes: `number` (unique), `date`, `customerId` |
@@ -92,7 +92,8 @@ manifest.json       PWA manifest (id/start_url/scope "./", standalone, 192/512/m
 sw.js               Service worker: precaches every app file, cache-first; new versions wait for the update prompt
 css/app.css         All styles
 js/money.js         Cents / qty / GST-rate parsing, formatting and GST maths (pure, unit-tested)
-js/receipt.js       Receipt record builder, WhatsApp summary/link, file names (pure, unit-tested)
+js/receipt.js       Receipt and invoice record builders, WhatsApp summary/link, file names (pure, unit-tested)
+js/calc.js          Invoice and payment rules: paid, balance, status, overdue, payment checks, refs, edits, who owes (pure)
 js/quote.js         Quote record builder, computed status, default valid-until (pure, unit-tested)
 js/filter.js        History/Quotes search/date/status filters (statusOf option), count + total, backup reminder (pure, unit-tested)
 js/summary.js       Daily Summary maths: day bounds, totals, by payment method, by GST rate (pure, unit-tested)
@@ -111,7 +112,9 @@ js/safety.js        Persistent storage, backup banner/export, "Something went wr
 js/update.js        Service worker registration + "Update available, tap to reload" prompt
 js/app.js           Router, nav, view rendering
 js/views/*.js       One file per tab: new, history, quotes, stats, products, customers, settings; plus receipt (detail,
-                    #/receipt/<id>), quote (detail, #/quote/<id>) and quote-edit (#/quote/new, #/quote/<id>/edit), summary (#/summary[/YYYY-MM-DD])
+                    #/receipt/<id>), invoices (list, #/invoices), invoice (detail, #/invoice/<id>) and invoice-edit
+                    (#/invoice/<id>/edit), quote (detail,
+                    #/quote/<id>) and quote-edit (#/quote/new, #/quote/<id>/edit), summary (#/summary[/YYYY-MM-DD])
 lib/                Vendored third-party libs (jsPDF, autotable, Chart.js); versions in lib/README.md
 icons/              App icons: favicon.svg (source), favicon-32, apple-touch-icon (180), 192/512 PNGs, maskable 512 PNG
 tests/              node:test unit tests for the pure modules
@@ -130,7 +133,7 @@ tools/server.js     Dev static server (Node built-ins, port 3000). Not loaded by
 ```
 
 Keep files small and single-purpose. Add new files under `js/` instead of growing `app.js`.
-Script load order in `index.html` matters: money, receipt, filter, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, views, update, then app.
+Script load order in `index.html` matters: money, receipt, filter, calc, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, views, update, then app.
 
 ## Updates
 
@@ -139,7 +142,7 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
 "Update available, tap to reload" button at the top. Tapping it posts `SKIP_WAITING`; on `controllerchange`
 the page reloads. If something unsaved is on screen it asks first ("Not now" keeps it): the New Receipt draft
 (`Views.new.hasDraft()`, which includes a quote conversion in progress), Settings, product/customer edit
-forms and the quote editor. A waiting worker is offered again on every load, and activates by itself
+forms, the quote editor and the invoice editor. A waiting worker is offered again on every load, and activates by itself
 once every tab is closed. Other tabs that see the new worker take control reload straight away if nothing
 is unsaved, otherwise at the next navigation once the draft is empty. The first install shows no prompt.
 Installs up to `resibobz-v18` had no prompt, so `sw.js` skips waiting once when it finds one of those caches.
@@ -157,7 +160,7 @@ blue with a hairline `-webkit-text-stroke`, never `font-weight`: bold made "Cust
 and the stroke keeps an active label exactly as wide as an inactive one (layout.e2e.js checks that too).
 `#view` gets `data-view="<tab>"`; Stats widens it to 1000px. Hash routing:
 `#/<tab>[/<param>]`, e.g. `#/receipt/12`, `#/products/new`. Non-tab routes set `nav` in `TABS` (app.js)
-to highlight a tab: `#/receipt/<id>` highlights History, `#/quote/...` highlights Quotes, `#/summary` highlights History. Old `#/history/<id>` links redirect to `#/receipt/<id>`.
+to highlight a tab: `#/receipt/<id>`, `#/invoices` and `#/invoice/...` highlight History, `#/quote/...` highlights Quotes, `#/summary` highlights History. Old `#/history/<id>` links redirect to `#/receipt/<id>`.
 New Receipt saves to `#/receipt/<id>/saved` (shows "Saved. View in History" once, then drops `/saved`).
 `#/settings/backup` scrolls to the Backup card. Each view registers
 `window.Views[<tab>] = { render(ctx) }` with `ctx = { el, params, setTitle }`.
@@ -235,6 +238,13 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
   match the receipt PDFs and never use the current GST setting. All sums, so payment methods add up to the total.
 - PDF: `pdf.summaryBlob(s)` (same header as receipts, current business/logo/page size), shared through
   `detail.sharePanel(null, { fileName, makeBlob, waText })`.
+- **With invoices** (`summary.drawer`, in `daily()` as `s.drawer`): Sales = receipts + invoices issued that day (full
+  totals, GST here); On credit = the unpaid part of that day's invoices; Payments received = payments that day on
+  earlier invoices; Money in = sales − on credit + received = the drawer by method (receipts + down payments + later
+  payments; rows like "Cash · 5 receipts + 1 payment"). Void invoices and their payments are left out. `byPayment` is
+  receipts only. The credit lines show only when invoices are involved (`summary.involvesInvoices`), so a receipt-only
+  day looks as before; a day with only payments received is not "empty". Lists: receipts and invoices, then payments
+  received on earlier invoices.
 
 ## Backup
 
@@ -245,9 +255,12 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
 - Import: `backup.parse` validates everything first, then the user confirms "Replace all data".
   `db.replaceAll` clears and writes all stores in **one transaction**, so a bad file or an error part-way
   leaves the old data untouched. Counters become max(file counter, highest imported number).
-- Schema versions: **1** (Phases 1-3; quotes/quote counter may be missing → imported as `[]` and 0) and
-  **2** (Phase 4: `quotes` required; quote fields `validUntil`, `notes`, `cancelledAt`, `convertedAt`, `receiptId`,
-  `receiptNumber`; receipts may carry `quoteId`, `quoteNumber`). Export writes 2.
+- Schema versions ("format" in the app's messages): **1** (Phases 1-3; quotes/quote counter may be missing → imported
+  as `[]` and 0), **2** (Phase 4: `quotes` required; quote fields `validUntil`, `notes`, `cancelledAt`, `convertedAt`,
+  `receiptId`, `receiptNumber`; receipts may carry `quoteId`, `quoteNumber`) and **3** (invoices: `receipts` may hold
+  invoices, each checked with `calc.validateInvoice` plus payment refs `<number>-P<n>`; an invoice in a format 1/2 file
+  is refused). Export writes 3. Format 1/2 records import unchanged and read as paid receipts.
+  `settings.paymentInstructions` is optional in every format (a string when present).
 - **If you change the record shapes, bump `backup.SCHEMA_VERSION`**, keep reading the old version in
   `parse` (add it to `SUPPORTED_VERSIONS`, migrate on import), and add a test.
 - History shows a reminder when there are receipts and no backup in 7 days (`lastBackupAt` setting).
@@ -263,6 +276,64 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
 - Web Share and the service worker need a secure context: `localhost` or HTTPS. A phone hitting
   `http://192.168.x.x` gets neither.
 
+## Invoices (credit sales and down payments)
+
+Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`toucanbill-v41`). Rules live in
+`js/calc.js` (pure, `tests/calc.test.js`); record shape at the top of `js/receipt.js`.
+- **An invoice is a sale stored with the receipts:** `type: 'receipt'` (so every sales/GST total counts its full total
+  on the invoice date, paid or not; Belize GST Act s.18) plus `kind: 'invoice'`, `dueDate` (default +14 days, never
+  before the invoice date), `notes`, `payments: [{ ref, date, amountCents, method, note, at }]` and `history[]`.
+  Same INV- counter as receipts (`saveNewDocument('receipt', receipt.buildInvoice(...))`). No DB version bump.
+- **Old records have no `kind`:** they are receipts, paid in full (`calc.kindOf`). Never rewritten.
+- **Money in cents:** `balance = total − sum(payments)`, never negative. Each payment is > 0 and ≤ the balance (the down
+  payment ≤ the total), by cash/card/transfer, dated from the invoice date to today (`calc.validatePayment`, inline text).
+- **Status is derived:** void → paid (balance 0) → overdue (balance > 0, today after the due date; due today is not
+  overdue) → partial → unpaid.
+- **Payments are not sales:** refs `INV-0042-P1`, `-P2`… (never reused: an undone P2 makes the next one P3), no INV-
+  number, no GST. The down payment is P1, numbered in the same transaction as the invoice.
+- **db.js:** `recordPayment`, `undoLastPayment` (last one only, logged in `history`), `updateInvoice` (due date, notes,
+  phone any time; customer and lines only while unpaid), `voidReceipt` (logs `paidCents` on invoices). Each is one
+  read-change-write transaction, so a double tap can't pay twice and a refusal writes nothing.
+- A customer name is required; a missing phone is only a warning (`calc.needsPhone`). Void invoices drop out of what
+  is owed (`calc.customerBalances`, grouped like Top customers: phone first, then name; most overdue first).
+- `tests/browser/invoices.e2e.js` starts on the last version before invoices (bc3c00a), updates, and checks every stored row is
+  unchanged and reads as paid, then exercises every db operation.
+- **Screens (Step 2):** New has a Receipt (paid now) / Invoice (pay later) switch (`editor.withMode` keeps what was
+  typed; hidden while converting a quote or correcting a voided receipt). Invoice mode (js/editor.js): required name,
+  phone warning, due date, notes, optional "Down payment today" (amount + method; blank or 0 = credit sale).
+  `#/invoice/<id>` (views/invoice.js): status badge, total / paid / balance (+ balance in USD), Record payment (amount
+  defaults to the balance; `calc.paymentProblem` puts each message under its field), payments with a per-payment
+  "Receipt" share panel, Undo last payment, Share PDF, Edit, Void ("$X was received on this invoice. Voiding won't
+  refund it."). `#/invoice/<id>/edit` (views/invoice-edit.js): the full editor while unpaid, else due date / notes / phone.
+- **PDFs:** the invoice is titled INVOICE (due date, Amount paid, large Balance due, the payments, PAYMENT INSTRUCTIONS
+  from the `paymentInstructions` setting when filled in, notes; PAID watermark in green, VOID in red).
+  `pdf.paymentBlob(inv, ref)` is the one-page "PAYMENT RECEIVED" (`calc.paymentFigures`: the figures as they stood at
+  that payment). WhatsApp: `receipt.summaryText` (invoice: paid, balance due, due date) and `receipt.paymentText`.
+- **List (Step 3):** History has a Receipts / Invoices switch (`Views.history.listSwitch`). `#/history` lists receipts
+  only (its total no longer includes invoices); `#/invoices` (views/invoices.js; not `#/history/invoices`, which is the
+  old-link redirect) lists invoices newest first with the History search and chips All / Unpaid / Overdue / Paid / Void
+  (`calc.LIST_FILTERS`; `calc.listStatus`: Unpaid = nothing or part paid and not overdue; overdue ones only under
+  Overdue). Rows: number, status badge, customer, date, "N days overdue", "$X owed" / "of $total" (void struck
+  through). Summary: "N invoices · $X owed ($Y overdue)" (`calc.owedSummary`, void owes nothing).
+- `tests/browser/invoice-ui.e2e.js` covers Steps 2 and 3.
+- **Reports (Step 4):** Stats shows, under the Today / week / month tiles and only once an invoice exists, **Owed to you**
+  (`statsUi.owedTile`: `calc.owedSummary` total, overdue part, open invoices and customers) and **Payments due**
+  (`calc.customerBalances(all, now, { customers })`, most overdue first; a saved customer's phone is used when the
+  invoices have none). Each row: total owed, open invoices, days overdue or the earliest due date; the name opens their
+  invoices (`Views.invoices.filterTo`); WhatsApp sends `calc.reminderText` (each invoice with due date and balance, the
+  total, "How to pay:" + the `paymentInstructions` setting when filled in); no phone → a disabled "Add phone" button.
+  These sit above the Trends grid, so they show however few receipts there are. The Daily summary drawer is under
+  Daily Summary. `tests/browser/invoice-reports.e2e.js` covers Step 4.
+- **Step 5:** quotes have **Convert to invoice** beside Convert to receipt (`Views.new.startConversion(q, 'invoice')`):
+  New opens in invoice mode with the quote's prices, today's date and the default due date. Saving runs
+  `db.saveConvertedReceipt`, which validates the invoice, numbers it and its down payment ref, and links the quote, in
+  one transaction. A converted quote links to `#/invoice/<id>`; the invoice shows "From quote QT-…". **Customers** rows
+  show "Owes $X · N open invoices" (`calc.balanceFor` on `calc.customerBalances`: phone first, then name; red when
+  overdue); tapping it opens `#/invoices` filtered to that name (`Views.invoices.filterTo`). **Settings > Invoices >
+  Payment instructions** (`paymentInstructions`, up to 600 characters) goes on invoice PDFs and WhatsApp reminders. It
+  is an optional setting (`db.OPTIONAL_SETTINGS`): `ensureDefaults` never writes it (an update writes nothing), and
+  `replaceAll` carries it through an import when the file has it. `tests/browser/invoice-ui.e2e.js` covers Step 5 too.
+
 ## Quotes
 
 - Record shape at the top of `js/quote.js`: a receipt-style snapshot (no `paymentMethod`) plus `validUntil`
@@ -272,10 +343,10 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
   Expired (today after `validUntil`), else Open. Only Open/Expired can be edited, converted or cancelled
   (`quote.isActive`); db.js refuses the others too. Quotes are never deleted.
 - **Quotes never count toward sales, GST or History totals.** Any report must read `receipts` only.
-- Convert: the quote detail calls `Views.new.startConversion(q)` and opens New Receipt pre-filled, with a
-  "Converting QT-…" banner and Discard. Expired quotes ask first. Only saving runs `db.saveConvertedReceipt`,
-  which numbers the receipt, stores `quoteId`/`quoteNumber` on it and sets `convertedAt`/`receiptId`/`receiptNumber`
-  on the quote, all in **one transaction**. Backing out leaves the quote Open.
+- Convert: **Convert to receipt** / **Convert to invoice** call `Views.new.startConversion(q, 'receipt' | 'invoice')` and
+  open New pre-filled in that mode, with a "Converting QT-…" banner and Discard. Expired quotes ask first. Only saving
+  runs `db.saveConvertedReceipt`, which numbers the receipt or invoice, stores `quoteId`/`quoteNumber` on it and sets
+  `convertedAt`/`receiptId`/`receiptNumber` on the quote, all in **one transaction**. Backing out leaves the quote Open.
 - Quote PDF: same layout titled QUOTATION, Quote no. / Date / Valid until, no payment, Notes / terms above the
   footer, diagonal "CANCELLED" watermark when cancelled (shared watermark code with VOID). WhatsApp text says "Quotation".
 - Quotes list (`#/quotes`) reuses `filter.apply` (with `statusOf: quote.status`) and two `ui.chipGroup` rows: dates and
@@ -308,8 +379,8 @@ localStorage (`resibobz.stats.range`, wrapped in try/catch). With no receipts th
   today (`plotRange`), so future days are never shown as $0. Values stay in cents; only labels are formatted. Every redraw
   and leaving the tab calls `statsUi.destroyCharts()`. Single series in the brand blue, no legend, "Show numbers" table.
 - **Quotes** (Step 6, Trends): `stats.quoteStats(quotes, range)` for quotes dated in the range: sent, converted, rate
-  (converted ÷ sent, `null` → "—"), open value (status Open only). `stats.followUps(quotes)`: every Open quote, oldest
-  first, any range, with a WhatsApp follow-up (`followUpText`); expired ones are a count with a link to Quotes. Uses the
+  (converted ÷ sent, `null` → "—"), open value (status Open only). The quote "Follow up" card was **replaced by Payments
+  due** (invoices Step 4); `stats.followUps`/`followUpText`/`expiredCount` stay (tested) but are no longer shown. Uses the
   existing link (`receiptId`/`receiptNumber`/`convertedAt` from `db.saveConvertedReceipt`, in backups since schema 2), so
   there are no "unknown" legacy quotes and no new field.
 - **Speed:** with 2,000 receipts and a 4x slower CPU, Stats renders in about 250–450 ms (median), logged to the console with
@@ -337,7 +408,9 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   12 products "Test Product A-L" (K last sold 31+ days ago and L never: the Stats slow movers), 15 customers "Test
   Customer A-N" + "Test Company Ltd" (J-N buy once: one-time customers), receipts every day from the **1st of last month**
   to now (last month complete for the GST summary and "This month"), busiest Fri/Sat, ~45% walk-ins, a few voided, and a
-  quote about every 3 days (converted with linked receipts, cancelled, expired, newest 3 open).
+  quote about every 3 days (converted with linked receipts, cancelled, expired, newest 3 open), and six invoices placed
+  by days ago (2 paid, 2 overdue, 1 part paid, 1 unpaid; regulars with phones) so Owed to you and Payments due are
+  full. Invoices are generated last, so the receipts and quotes are the same as without them.
 - Every name is plainly fake and every phone is `+501 000-00xx`: no Belize number starts with 0, so the WhatsApp buttons
   open an invalid number, never a real person. (A bare `000-0001` reads as a 00 prefix and gets no button at all.)
 - `db.startDemo(data)` writes only to `resibobz-demo` (replacing any earlier demo) and sets localStorage
@@ -380,6 +453,10 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   top products, slow movers, top customers + WhatsApp, sales trend and busiest-days charts (Chart.js in lib/), quote
   conversion + follow-ups. Seventh nav tab. Dev-only test page, fixture and seed tool (separate `resibobz-test` database).
   No data fields added.
+- **Invoices (done, merged 2026-11-28, `toucanbill-v41`; see Invoices):** credit sales and down payments. Step 1: rules,
+  data, backup format 3, tests. Step 2: New switch, invoice screen, payments, PDFs. Step 3: invoice list under History.
+  Step 4: Owed to you, Payments due, the Daily summary drawer, demo invoices. Step 5: Convert to invoice, "Owes $X" on
+  Customers, the Payment instructions setting. No DB version change; existing records are never rewritten.
 - Later phases are defined as we go. Do only the phase asked for.
 
 ## Hosting

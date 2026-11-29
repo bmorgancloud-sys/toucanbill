@@ -1,6 +1,6 @@
 /*
- * detail.js: building blocks shared by the receipt and quote detail screens
- * (views/receipt.js, views/quote.js). Exposes global `detail`.
+ * detail.js: building blocks shared by the receipt, invoice and quote detail screens
+ * (views/receipt.js, views/invoice.js, views/quote.js). Exposes global `detail`.
  */
 (function () {
   'use strict';
@@ -29,9 +29,14 @@
     ];
   }
 
-  /** Line items, then Subtotal / zero-rated / GST / Total (BZD) / Total (USD at the 2:1 peg). */
+  /**
+   * Line items, then Subtotal / zero-rated / GST / Total (BZD) / Total (USD at the 2:1 peg).
+   * An invoice adds Paid, Balance due and the balance in USD (wherever the USD total shows, so does the balance).
+   */
   function linesAndTotals(r) {
     const usd = money.bzdToUsdCents(r.totalCents);
+    const isInvoice = calc.isInvoice(r);
+    const due = isInvoice ? calc.balance(r) : 0;
     return [
       h('ul', { class: 'summary-lines' }, r.lines.map((l) =>
         h('li', null,
@@ -46,7 +51,11 @@
         r.zeroRatedCents ? h('tr', null, h('th', null, 'Zero-rated / exempt'), h('td', null, fmt(r.zeroRatedCents))) : null,
         h('tr', null, h('th', null, 'GST (' + money.formatRate(r.gstRateBp) + '%)'), h('td', null, fmt(r.gstCents))),
         h('tr', { class: 'grand' }, h('th', null, 'Total (BZD)'), h('td', { class: 'total-value' }, fmt(r.totalCents))),
-        h('tr', null, h('th', null, 'Total (USD at 2:1)'), h('td', { class: 'total-value' }, 'US' + fmt(usd))))),
+        h('tr', null, h('th', null, 'Total (USD at 2:1)'), h('td', { class: 'total-value' }, 'US' + fmt(usd))),
+        isInvoice ? h('tr', null, h('th', null, 'Paid'), h('td', null, fmt(calc.amountPaid(r)))) : null,
+        isInvoice ? h('tr', { class: 'grand balance-due' }, h('th', null, 'Balance due'), h('td', { class: 'total-value' }, fmt(due))) : null,
+        isInvoice ? h('tr', null, h('th', null, 'Balance due (USD at 2:1)'),
+          h('td', { class: 'total-value' }, 'US' + fmt(money.bzdToUsdCents(due)))) : null)),
     ];
   }
 
@@ -55,12 +64,13 @@
    * Returns { nodes, start }: append nodes, then await start(), which builds the PDF up front so
    * Share runs straight from the tap (Web Share needs the user's tap to still be "fresh").
    * shareText: the short text sent along with the file.
-   * Other documents (the Daily Summary) pass r = null with fileName, makeBlob() and waText.
+   * Other documents (the Daily Summary, a payment receipt) pass r = null with fileName, makeBlob() and waText,
+   * plus `phone` to address the WhatsApp text to someone.
    */
-  function sharePanel(r, { shareTitle, shareText, fileName, makeBlob, waText }) {
+  function sharePanel(r, { shareTitle, shareText, fileName, makeBlob, waText, phone }) {
     fileName = fileName || receipt.pdfFileName(r);
     makeBlob = makeBlob || (() => pdf.documentBlob(r));
-    const waUrl = r ? receipt.whatsappUrl(r.customer && r.customer.phone, receipt.summaryText(r)) : receipt.whatsappUrl('', waText || shareText);
+    const waUrl = r ? receipt.whatsappUrl(r.customer && r.customer.phone, receipt.summaryText(r)) : receipt.whatsappUrl(phone || '', waText || shareText);
 
     const shareBtn = h('button', { type: 'button', class: 'btn btn-block', disabled: true }, 'Preparing PDF…');
     const downloadBtn = h('button', { type: 'button', class: 'btn btn-secondary btn-block', disabled: true }, 'Download PDF');
