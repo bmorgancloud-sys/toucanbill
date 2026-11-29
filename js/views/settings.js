@@ -207,8 +207,10 @@
     const inDemo = db.isDemoDb;
     async function onLoadDemo() {
       const data = demo.build();
+      const invoices = data.receipts.filter(calc.isInvoice).length;
       const what = `${data.products.length} test products, ${data.customers.length} test customers, ` +
-        `${data.receipts.length} receipts (${receipt.formatDate(demo.historyStart().toISOString())} to today) and ${data.quotes.length} quotes`;
+        `${data.receipts.length - invoices} receipts, ${invoices} invoices (${receipt.formatDate(demo.historyStart().toISOString())} to today) ` +
+        `and ${data.quotes.length} quotes`;
       const ok = await ui.confirm(inDemo
         ? `Start the demo again with fresh test data up to today: ${what}? Changes you made in the demo are replaced. Your own data is not affected.`
         : `Open the demo? It is a separate test shop with ${what}, so every screen, Stats included, has something to show. ` +

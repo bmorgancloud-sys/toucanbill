@@ -80,5 +80,11 @@
     update();
   }
 
-  (window.Views = window.Views || {}).invoices = { render };
+  /** Open next on one customer's invoices (Stats > Payments due): search for them, any status. */
+  function filterTo(query) {
+    state.query = String(query || '');
+    state.status = 'all';
+  }
+
+  (window.Views = window.Views || {}).invoices = { render, filterTo };
 })();

@@ -238,6 +238,13 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
   match the receipt PDFs and never use the current GST setting. All sums, so payment methods add up to the total.
 - PDF: `pdf.summaryBlob(s)` (same header as receipts, current business/logo/page size), shared through
   `detail.sharePanel(null, { fileName, makeBlob, waText })`.
+- **With invoices** (`summary.drawer`, in `daily()` as `s.drawer`): Sales = receipts + invoices issued that day (full
+  totals, GST here); On credit = the unpaid part of that day's invoices; Payments received = payments that day on
+  earlier invoices; Money in = sales − on credit + received = the drawer by method (receipts + down payments + later
+  payments; rows like "Cash · 5 receipts + 1 payment"). Void invoices and their payments are left out. `byPayment` is
+  receipts only. The credit lines show only when invoices are involved (`summary.involvesInvoices`), so a receipt-only
+  day looks as before; a day with only payments received is not "empty". Lists: receipts and invoices, then payments
+  received on earlier invoices.
 
 ## Backup
 
@@ -307,8 +314,15 @@ to merge. Rules live in `js/calc.js` (pure, `tests/calc.test.js`); record shape 
   (`calc.LIST_FILTERS`; `calc.listStatus`: Unpaid = nothing or part paid and not overdue; overdue ones only under
   Overdue). Rows: number, status badge, customer, date, "N days overdue", "$X owed" / "of $total" (void struck
   through). Summary: "N invoices · $X owed ($Y overdue)" (`calc.owedSummary`, void owes nothing).
-- Until Step 4, the Daily summary shows invoices under an "Other" payment line. `tests/browser/invoice-ui.e2e.js`
-  covers Steps 2 and 3.
+- `tests/browser/invoice-ui.e2e.js` covers Steps 2 and 3.
+- **Reports (Step 4):** Stats shows, under the Today / week / month tiles and only once an invoice exists, **Owed to you**
+  (`statsUi.owedTile`: `calc.owedSummary` total, overdue part, open invoices and customers) and **Payments due**
+  (`calc.customerBalances(all, now, { customers })`, most overdue first; a saved customer's phone is used when the
+  invoices have none). Each row: total owed, open invoices, days overdue or the earliest due date; the name opens their
+  invoices (`Views.invoices.filterTo`); WhatsApp sends `calc.reminderText` (each invoice with due date and balance, the
+  total, "How to pay:" + the `paymentInstructions` setting when filled in); no phone → a disabled "Add phone" button.
+  These sit above the Trends grid, so they show however few receipts there are. The Daily summary drawer is under
+  Daily Summary. `tests/browser/invoice-reports.e2e.js` covers Step 4.
 
 ## Quotes
 
@@ -355,8 +369,8 @@ localStorage (`resibobz.stats.range`, wrapped in try/catch). With no receipts th
   today (`plotRange`), so future days are never shown as $0. Values stay in cents; only labels are formatted. Every redraw
   and leaving the tab calls `statsUi.destroyCharts()`. Single series in the brand blue, no legend, "Show numbers" table.
 - **Quotes** (Step 6, Trends): `stats.quoteStats(quotes, range)` for quotes dated in the range: sent, converted, rate
-  (converted ÷ sent, `null` → "—"), open value (status Open only). `stats.followUps(quotes)`: every Open quote, oldest
-  first, any range, with a WhatsApp follow-up (`followUpText`); expired ones are a count with a link to Quotes. Uses the
+  (converted ÷ sent, `null` → "—"), open value (status Open only). The quote "Follow up" card was **replaced by Payments
+  due** (invoices Step 4); `stats.followUps`/`followUpText`/`expiredCount` stay (tested) but are no longer shown. Uses the
   existing link (`receiptId`/`receiptNumber`/`convertedAt` from `db.saveConvertedReceipt`, in backups since schema 2), so
   there are no "unknown" legacy quotes and no new field.
 - **Speed:** with 2,000 receipts and a 4x slower CPU, Stats renders in about 250–450 ms (median), logged to the console with
@@ -384,7 +398,9 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   12 products "Test Product A-L" (K last sold 31+ days ago and L never: the Stats slow movers), 15 customers "Test
   Customer A-N" + "Test Company Ltd" (J-N buy once: one-time customers), receipts every day from the **1st of last month**
   to now (last month complete for the GST summary and "This month"), busiest Fri/Sat, ~45% walk-ins, a few voided, and a
-  quote about every 3 days (converted with linked receipts, cancelled, expired, newest 3 open).
+  quote about every 3 days (converted with linked receipts, cancelled, expired, newest 3 open), and six invoices placed
+  by days ago (2 paid, 2 overdue, 1 part paid, 1 unpaid; regulars with phones) so Owed to you and Payments due are
+  full. Invoices are generated last, so the receipts and quotes are the same as without them.
 - Every name is plainly fake and every phone is `+501 000-00xx`: no Belize number starts with 0, so the WhatsApp buttons
   open an invalid number, never a real person. (A bare `000-0001` reads as a 00 prefix and gets no button at all.)
 - `db.startDemo(data)` writes only to `resibobz-demo` (replacing any earlier demo) and sets localStorage
@@ -429,7 +445,8 @@ real ones). Added after a testing client saw the old real-sounding sample names 
   No data fields added.
 - **Invoices (in progress, branch `feature/invoices`, steps 1-5; see Invoices):** Step 1 done (rules, data, backup
   format 3, tests). Step 2 done (New switch, invoice screen, payments, PDFs). Step 3 done (invoice list under
-  History). Next: Payments due, Owed to you and the Daily summary; then quote → invoice.
+  History). Step 4 done (Owed to you, Payments due, the Daily summary drawer, demo invoices). Next: quote → invoice,
+  customer balances and the payment instructions setting.
 - Later phases are defined as we go. Do only the phase asked for.
 
 ## Hosting

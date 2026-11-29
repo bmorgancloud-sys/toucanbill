@@ -7,8 +7,10 @@
  *   Step 4: top 10 customers by spend in the range, walk-in total, repeat vs one-time, WhatsApp buttons.
  *   Step 5: sales trend line (daily, weekly over 90 days) and busiest-days bars (weekday averages), Chart.js
  *           from lib/ loaded on first use; old charts are destroyed before every redraw and when leaving the tab.
- *   Step 6: quote conversion for the range (sent, converted, rate, open value) and a follow-up list of every
- *           quote that can still be converted, with a WhatsApp follow-up message.
+ *   Step 6: quote conversion for the range (sent, converted, rate, open value). Its quote follow-up list was replaced
+ *           by Payments due (invoices step 4; stats.followUps is no longer shown).
+ *   Invoices: under the tiles, "Owed to you" (what open invoices still owe, how much is overdue) and Payments due
+ *           (customers who owe money, most overdue first, with WhatsApp reminders), once there is an invoice.
  *   Step 1: monthly GST summary with its own month picker (defaults to last month), CSV and PDF export.
  *           Shown from the first receipt: filing doesn't wait for trends.
  * Maths: js/stats.js and summary.summarize (Phase 5); pieces: js/stats-ui.js; PDF: pdf.gstSummaryBlob.
@@ -226,24 +228,35 @@
       { cls: 'quote-card' });
   }
 
-  function followUpCard(quotes, businessName) {
-    const list = stats.followUps(quotes, { businessName });
-    const expired = stats.expiredCount(quotes);
+  // ---- Invoices: Owed to you and Payments due (replaced the quote follow-up list) ----
+
+  /**
+   * Payments due: one row per customer who owes money (calc.customerBalances), most overdue first: total owed,
+   * open invoices, days overdue. The name opens their invoices; the WhatsApp button sends a reminder listing each
+   * invoice, the total and the payment instructions. No phone: a disabled "Add phone" button instead.
+   */
+  function paymentsDueCard(groups, businessName, instructions) {
     const MAX = 20;
-    const rows = list.slice(0, MAX).map((f) => ({
-      name: f.customer,
-      href: '#/quote/' + f.id,
-      sub: f.number + ' · ' + (f.ageDays === 0 ? 'today' : plural(f.ageDays, 'day') + ' old'),
-      value: fmt(f.totalCents),
-      action: statsUi.waButton(f.waUrl, 'WhatsApp follow-up on ' + f.number),
-    }));
-    return statsUi.card('Follow up',
-      h('p', { class: 'list-summary card-note' }, 'Open quotes, oldest first.'),
-      rows.length ? statsUi.rankList(rows, { numbered: false }) : h('p', { class: 'list-summary' }, 'No open quotes to follow up.'),
-      list.length > MAX ? h('p', { class: 'list-summary' }, '+ ' + (list.length - MAX) + ' more in Quotes') : null,
-      expired ? h('p', { class: 'list-summary card-note' }, plural(expired, 'expired quote') + ' can still be converted. ',
-        h('a', { class: 'detail-link-inline', href: '#/quotes' }, 'See Quotes')) : null,
-      { cls: 'follow-up' });
+    const rows = groups.slice(0, MAX).map((g) => {
+      const name = g.name || g.phone || 'No name';
+      const earliest = g.invoices[0];
+      return {
+        name,
+        href: '#/invoices',
+        onclick: () => window.Views.invoices.filterTo(g.name || g.phone),
+        sub: plural(g.count, 'open invoice') + ' · '
+          + (g.daysOverdue ? plural(g.daysOverdue, 'day') + ' overdue' : 'due ' + receipt.formatDay(earliest.dueDate)),
+        value: fmt(g.owedCents),
+        action: receipt.whatsappNumber(g.phone)
+          ? statsUi.waButton(receipt.whatsappUrl(g.phone, calc.reminderText(g, { businessName, instructions })), 'WhatsApp reminder to ' + name)
+          : statsUi.addPhoneButton(name),
+      };
+    });
+    return statsUi.card('Payments due',
+      h('p', { class: 'list-summary card-note' }, 'Customers who owe you money, most overdue first.'),
+      rows.length ? statsUi.rankList(rows, { numbered: false }) : h('p', { class: 'list-summary' }, 'Nobody owes you money right now.'),
+      groups.length > MAX ? h('p', { class: 'list-summary' }, '+ ' + (groups.length - MAX) + ' more in History > Invoices') : null,
+      { cls: 'payments-due' });
   }
 
   // ---- Step 0: range overview ----
@@ -284,8 +297,9 @@
     const view = h('div', { class: 'stats-view' });
     el.append(view);
 
-    const [all, products, customers, quotes, business] = await Promise.all([
-      db.getAll('receipts'), db.getAll('products'), db.getAll('customers'), db.getAll('quotes'), db.getSetting('business')]);
+    const [all, products, customers, quotes, business, instructions] = await Promise.all([
+      db.getAll('receipts'), db.getAll('products'), db.getAll('customers'), db.getAll('quotes'), db.getSetting('business'),
+      db.getSetting('paymentInstructions')]);
     const dbMs = performance.now() - t0;
     const counted = all.filter(summary.counts);
     if (!counted.length) {
@@ -294,7 +308,16 @@
       return;
     }
 
-    view.append(statsUi.glanceRow(stats.glance(all)), gstCard(all), h('h2', { class: 'stats-heading' }, 'Trends'));
+    view.append(statsUi.glanceRow(stats.glance(all)));
+    // Owed to you and Payments due: once there is an invoice, whatever the range and however few receipts.
+    const invoices = all.filter(calc.isInvoice);
+    if (invoices.length) {
+      const now = new Date();
+      const groups = calc.customerBalances(all, now, { customers });
+      view.append(statsUi.owedTile(calc.owedSummary(invoices, now), groups.reduce((n, g) => n + g.count, 0), groups.length),
+        paymentsDueCard(groups, business && business.name, instructions));
+    }
+    view.append(gstCard(all), h('h2', { class: 'stats-heading' }, 'Trends'));
     if (counted.length < stats.MIN_RECEIPTS) {
       view.append(statsUi.emptyState({ have: counted.length }));
       logTiming(t0, dbMs, all.length);
@@ -303,13 +326,12 @@
 
     const grid = h('div', { class: 'stats-grid' });
     const slow = slowMoversCard(all, products);   // last 30 days: doesn't follow the picker
-    const follow = followUpCard(quotes, business && business.name);   // all open quotes: doesn't follow the picker
 
     function show(range) {
       drawSeq++;
       statsUi.destroyCharts();   // never stack charts on a redraw
       if (!range) {
-        grid.replaceChildren(ui.empty('Choose both dates to see this range.'), slow, follow);
+        grid.replaceChildren(ui.empty('Choose both dates to see this range.'), slow);
         return;
       }
       const s = stats.summarizeRange(counted, range);
@@ -319,7 +341,7 @@
       const trend = trendCard(series);
       const days = weekdayCard(avgs);
       grid.replaceChildren(trend.card, overviewCard(s, prev), days.card, topProductsCard(counted, range, products), slow,
-        topCustomersCard(counted, range, customers), quoteCard(quotes, range), follow);
+        topCustomersCard(counted, range, customers), quoteCard(quotes, range));
       drawCharts(trend, series, days, avgs);
     }
 

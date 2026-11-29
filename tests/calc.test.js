@@ -300,3 +300,24 @@ test('the Invoices list filters: Unpaid includes part paid, overdue ones only un
   assert.deepEqual(calc.owedSummary([unpaid, partial, overdue, paid, voided], NOW), { count: 5, owedCents: 10000 + 6000 + 9000, overdueCents: 9000 });
   assert.deepEqual(calc.owedSummary([], NOW), { count: 0, owedCents: 0, overdueCents: 0 });
 });
+
+test('reminderText lists each open invoice, the total and how to pay; Payments due falls back to the saved phone', () => {
+  const a = invoice({ id: 1, number: 'INV-0001', date: at(1), due: '2026-11-18', totalCents: 10000 });          // 10 days overdue
+  const b = calc.addPayment(invoice({ id: 2, number: 'INV-0002', date: at(20), due: '2026-12-04', totalCents: 5000 }), pay(1000), NOW);
+  const [g] = calc.customerBalances([a, b], NOW);
+  assert.equal(calc.reminderText(g, { businessName: 'Test Store', instructions: ' Bank: Test Bank 000-111 ' }), [
+    'Hi Test, a friendly reminder from Test Store about your open invoices:', '',
+    'INV-0001, due 18 Nov 2026 (10 days overdue): $100.00',
+    'INV-0002, due 04 Dec 2026: $40.00', '',
+    'Total owed: BZD $140.00', '',
+    'How to pay:', 'Bank: Test Bank 000-111', '',
+    'Thank you!',
+  ].join('\n'));
+  const one = calc.customerBalances([b], NOW)[0];
+  assert.match(calc.reminderText(one), /^Hi Test, a friendly reminder about your open invoice:\n/);
+  assert.doesNotMatch(calc.reminderText(one), /How to pay/, 'no instructions set: no "How to pay"');
+  // No phone on the invoices: the saved customer's (by name, any case) is used.
+  const noPhone = invoice({ id: 3, number: 'INV-0003', totalCents: 2000, name: 'Test Customer K', phone: '' });
+  assert.equal(calc.customerBalances([noPhone], NOW)[0].phone, '');
+  assert.equal(calc.customerBalances([noPhone], NOW, { customers: [{ name: ' test customer k ', phone: '+501 000-0012' }] })[0].phone, '+501 000-0012');
+});

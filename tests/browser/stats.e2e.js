@@ -133,8 +133,8 @@ test('Stats tab: the range choice survives a reload; Custom starts from the show
   await evaluate(`(() => { const [f, t] = document.querySelectorAll('.stats-picker input[type=date]');
     f.value = '2026-11-10'; t.value = '2026-11-01'; t.dispatchEvent(new Event('change')); return true; })()`);
   assert.equal(await evaluate(`document.querySelector('.stats-range-label').textContent`), '"To" is before "From".');
-  // Range cards disappear; Slow movers (always the last 30 days) and Follow up (all open quotes) stay.
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.stats-grid .stats-card h2')].map((x) => x.textContent)`), ['Slow movers', 'Follow up']);
+  // Range cards disappear; Slow movers (always the last 30 days) stays. (Payments due sits above the grid.)
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.stats-grid .stats-card h2')].map((x) => x.textContent)`), ['Slow movers']);
   await evaluate(`document.querySelector('label[for="stats-range-month"]').click(); true`);
   assert.deepEqual(await problems(), []);
 });

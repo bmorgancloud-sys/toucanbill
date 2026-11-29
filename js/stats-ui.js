@@ -125,7 +125,7 @@
     return h(numbered ? 'ol' : 'ul', { class: 'rank-list' + (numbered ? ' is-numbered' : '') }, rows.map((r) =>
       h('li', null,
         h('span', { class: 'rank-main' },
-          r.href ? h('a', { class: 'rank-name', href: r.href }, r.name) : h('span', { class: 'rank-name' }, r.name),
+          r.href ? h('a', { class: 'rank-name', href: r.href, onclick: r.onclick }, r.name) : h('span', { class: 'rank-name' }, r.name),
           r.sub ? h('span', { class: 'rank-sub' }, r.sub) : null),
         h('span', { class: 'rank-value' }, r.value),
         r.action || null)));
@@ -143,6 +143,28 @@
     path.setAttribute('d', 'M4 20l1.3-3.9A8 8 0 1 1 8 18.7z');   // speech bubble with a tail
     svg.append(path);
     return h('a', { class: 'wa-btn', href: waUrl, target: '_blank', rel: 'noopener', 'aria-label': label, title: label }, svg);
+  }
+
+  /** In place of the WhatsApp button when there is no phone: disabled, saying what's missing (Payments due). */
+  function addPhoneButton(name) {
+    const why = 'No phone number for ' + name + '. Add one on the invoice (Change due date or notes) or the saved customer.';
+    return h('button', { type: 'button', class: 'btn btn-small btn-secondary add-phone', disabled: true, title: why, 'aria-label': 'Add phone: ' + why },
+      'Add phone');
+  }
+
+  /**
+   * "Owed to you": what open invoices still owe (s = calc.owedSummary) and how much of it is overdue, with how many
+   * invoices and customers. Fixed: it ignores the range picker.
+   */
+  function owedTile(s, openInvoices, customers) {
+    const fmt = stats.formatBZD;
+    const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+    return h('section', { class: 'card glance-tile owed-tile' },
+      h('div', { class: 'glance-head' },
+        h('h2', null, 'Owed to you'),
+        s.overdueCents ? h('span', { class: 'glance-change is-down' }, fmt(s.overdueCents) + ' overdue') : null),
+      h('p', { class: 'glance-total' }, fmt(s.owedCents)),
+      h('p', { class: 'glance-sub' }, openInvoices ? plural(openInvoices, 'open invoice') + ' · ' + plural(customers, 'customer') : 'Nothing owed right now'));
   }
 
   // ---- Charts (Chart.js from lib/, loaded on first use, cached offline by sw.js) ----
@@ -249,7 +271,7 @@
   }
 
   window.statsUi = {
-    emptyState, card, rangePicker, glanceRow, rankList, waButton,
+    emptyState, card, rangePicker, glanceRow, rankList, waButton, addPhoneButton, owedTile,
     ensureChart, destroyCharts, salesLine, weekdayBars, chartBox, STORAGE_KEY,
   };
 })();

@@ -696,3 +696,10 @@ a.rank-name:hover { text-decoration: underline; }
 /* History: Receipts / Invoices switch (views/history.js, views/invoices.js) */
 .list-switch { margin-bottom: 12px; }
 .list-sub.list-overdue { color: var(--danger); font-weight: 600; }
+/* Stats: Owed to you and Payments due (views/stats.js); Daily summary money in (views/summary.js) */
+.owed-tile { margin: 12px 0; }
+.payments-due .rank-list li { gap: 8px; }
+.add-phone { flex: none; min-height: var(--tap); padding: 0 10px; }
+.money-table { margin-bottom: 12px; }
+.pay-table .pay-count { white-space: normal; }   /* "1 receipt + 2 payments" may wrap at the "+" (units use no-break spaces) */
+.payments-due .rank-sub { white-space: normal; }   /* "1 open invoice · 10 days overdue" wraps rather than being cut */

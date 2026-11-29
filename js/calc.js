@@ -313,10 +313,11 @@
    * Top customers: by phone first (any format: receipt.whatsappNumber), then by name (trimmed, any case); an
    * invoice with only a name joins the phone group that used that name.
    * Returns [{ key, name, phone, owedCents, overdueCents, count, daysOverdue, invoices }], most overdue first (then
-   * the most overdue money, the most owed, the name). name/phone: the newest invoice's (phone: the newest usable one).
+   * the most overdue money, the most owed, the name). name/phone: the newest invoice's (phone: the newest usable one;
+   * with none on the invoices, a saved customer's of the same name, from opts.customers).
    * invoices: [{ id, number, date, dueDate, balanceCents, daysOverdue, status }], earliest due first.
    */
-  function customerBalances(records, now = new Date()) {
+  function customerBalances(records, now = new Date(), { customers = [] } = {}) {
     const open = (records || [])
       .filter((r) => r && isInvoice(r) && !r.voided && balance(r) > 0)
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -349,13 +350,42 @@
       if (late > 0) { g.overdueCents += owed; g.daysOverdue = Math.max(g.daysOverdue, late); }
       g.invoices.push({ id: r.id, number: r.number, date: r.date, dueDate: r.dueDate, balanceCents: owed, daysOverdue: late, status: status(r, now) });
     }
+    const savedPhone = new Map();
+    for (const c of customers || []) {
+      const n = normalizeName(c.name);
+      if (n && receipt.whatsappNumber(c.phone) && !savedPhone.has(n)) savedPhone.set(n, c.phone);
+    }
     const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-    for (const g of groups.values()) g.invoices.sort((a, b) => byText(a.dueDate, b.dueDate) || byText(a.number, b.number));
+    for (const g of groups.values()) {
+      g.invoices.sort((a, b) => byText(a.dueDate, b.dueDate) || byText(a.number, b.number));
+      if (!g.phone) g.phone = savedPhone.get(normalizeName(g.name)) || '';
+    }
     return [...groups.values()].sort((a, b) => (b.daysOverdue - a.daysOverdue) || (b.overdueCents - a.overdueCents)
       || (b.owedCents - a.owedCents) || byText(normalizeName(a.name), normalizeName(b.name)));
   }
 
+  /**
+   * The WhatsApp payment reminder for one customer (a customerBalances group): each open invoice with its due date
+   * and balance (and how overdue), the total owed, and how to pay (the payment instructions setting) when filled in.
+   */
+  function reminderText(g, { businessName = '', instructions = '' } = {}) {
+    const first = String(g.name || '').trim().split(/\s+/)[0];
+    const out = ['Hi' + (first ? ' ' + first : '') + ', a friendly reminder' + (businessName ? ' from ' + businessName : '')
+      + ' about ' + (g.invoices.length === 1 ? 'your open invoice:' : 'your open invoices:'), ''];
+    for (const i of g.invoices) {
+      out.push(i.number + ', due ' + receipt.formatDay(i.dueDate)
+        + (i.daysOverdue ? ' (' + i.daysOverdue + (i.daysOverdue === 1 ? ' day' : ' days') + ' overdue)' : '')
+        + ': ' + money.formatCents(i.balanceCents));
+    }
+    out.push('', 'Total owed: BZD ' + money.formatCents(g.owedCents));
+    const how = String(instructions || '').trim();
+    if (how) out.push('', 'How to pay:', how);
+    out.push('', 'Thank you!');
+    return out.join('\n');
+  }
+
   const api = {
+    reminderText,
     DUE_DAYS, STATUSES, LIST_FILTERS, kindOf, isInvoice, invoiceDay, defaultDueDate,
     amountPaid, balance, status, statusLabel, listStatus, owedSummary, daysOverdue,
     validateDueDate, validatePayment, paymentProblem, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,

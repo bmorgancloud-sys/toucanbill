@@ -22,6 +22,10 @@
  *     GST summary and "This month" compare with it): shop hours 7:00-19:59, busiest on Friday and
  *     Saturday, a little busier this month, about 45% walk-ins, cash/card/transfer, a few voided
  *   - a quote about every 3 days: converted (each with its receipt), cancelled, expired, and the newest open
+ *   - six invoices (credit sales, js/calc.js), placed by days ago so every demo has each status: two paid (one
+ *     with a down payment), one overdue and part paid, one overdue with nothing paid, one part paid and one unpaid
+ *     not yet due; all to regulars with phones, so Stats > Payments due and Owed to you are full. They are made
+ *     after everything else, so the receipts and quotes above are the same as without them.
  */
 (function (root) {
   'use strict';
@@ -86,6 +90,17 @@
   // What happens to quotes older than their 14 valid days, in turn; 'expired' = never answered.
   const OLD_QUOTE_OUTCOMES = ['converted', 'cancelled', 'expired', 'converted', 'converted', 'expired', 'converted', 'converted'];
   const OPEN_QUOTES = 3;   // the newest quotes stay open, so Stats has some to follow up
+  const INVOICE_NOTES = 'Test invoice (demo data). Please pay by the due date.';
+  // Invoices: issued `daysAgo` (always inside the history, which is 29+ days), due `dueIn` days later, a down payment
+  // of `down` of the total (whole dollars), then `rest` paid in full `after` days later by `method`.
+  const INVOICE_PLAN = [
+    { daysAgo: 26, customer: 'Test Company Ltd', dueIn: 14, down: 0.3, rest: { after: 10, method: 'transfer' } },   // paid
+    { daysAgo: 20, customer: 'Test Customer B', dueIn: 14, down: 0, rest: { after: 7, method: 'cash' } },           // paid
+    { daysAgo: 24, customer: 'Test Company Ltd', dueIn: 14, down: 0.25 },   // overdue 10 days, part paid
+    { daysAgo: 17, customer: 'Test Customer D', dueIn: 7, down: 0 },        // overdue 10 days, nothing paid
+    { daysAgo: 5, customer: 'Test Customer A', dueIn: 14, down: 0.5 },      // part paid, due in 9 days
+    { daysAgo: 2, customer: 'Test Customer C', dueIn: 14, down: 0 },        // unpaid, due in 12 days
+  ];
 
   const DAY_MS = 24 * 60 * 60 * 1000;
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -212,15 +227,38 @@
       }
     });
 
-    // Number in date order, like the app, then link each converted quote and its receipt both ways.
+    // ---- Invoices (made last: the receipts and quotes above don't change) ----
+    const today = startOfDay(now);
+    const invoices = INVOICE_PLAN.map((p) => {
+      const date = addDays(today, -p.daysAgo, int(9, 17), int(0, 59), int(0, 59));
+      const inv = receipt.buildInvoice({
+        customer: customerOf(CUSTOMERS.find((c) => c.name === p.customer)), lines: pickLines(int(2, 3), int(2, 4)),
+        dueDate: filter.dayString(addDays(date, p.dueIn)), notes: INVOICE_NOTES, downPayment: null,
+      }, settings, date);
+      const payments = [];
+      if (p.down) {
+        payments.push({ ref: '', date: filter.dayString(date), amountCents: Math.max(100, Math.round(inv.totalCents * p.down / 100) * 100),
+          method: 'cash', note: 'Down payment', at: date.toISOString() });
+      }
+      if (p.rest) {
+        const when = addDays(date, p.rest.after, int(9, 17), int(0, 59), int(0, 59));
+        const paid = payments.reduce((n, x) => n + x.amountCents, 0);
+        payments.push({ ref: '', date: filter.dayString(when), amountCents: inv.totalCents - paid, method: p.rest.method, note: '', at: when.toISOString() });
+      }
+      return { ...inv, payments };
+    });
+
+    // Number in date order, like the app (invoices share the INV- series), then link each converted quote and
+    // its receipt both ways, and give each invoice payment its reference.
     const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-    const receipts = sales.concat([...converted.values()]).sort(byDate);
+    const receipts = sales.concat([...converted.values()], invoices).sort(byDate);
     receipts.forEach((r, i) => { r.id = i + 1; r.number = 'INV-' + String(i + 1).padStart(4, '0'); });
     quotes.forEach((q, i) => { q.id = i + 1; q.number = 'QT-' + String(i + 1).padStart(4, '0'); });
     for (const [q, r] of converted) {
       Object.assign(q, { convertedAt: r.date, receiptId: r.id, receiptNumber: r.number });
       Object.assign(r, { quoteId: q.id, quoteNumber: q.number });
     }
+    for (const inv of invoices) inv.payments = inv.payments.map((p, i) => ({ ...p, ref: inv.number + '-P' + (i + 1) }));
 
     return {
       settings,

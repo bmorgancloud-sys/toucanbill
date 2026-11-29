@@ -447,31 +447,34 @@
   }
 
   /**
-   * Daily Summary PDF. s = summary.daily(...); b = current business settings.
-   * Totals, GST by rate, payment methods (with a total row that equals the grand total),
-   * then every counted receipt so the figures can be checked against the receipt PDFs.
+   * Daily Summary PDF. s = summary.daily(...) (with s.drawer); b = current business settings.
+   * Sales (receipts + invoices), GST by rate, the money in (with invoices: sales - on credit + payments received)
+   * by payment method (a total row that equals the money in), then every receipt and invoice of the day and the
+   * payments received on earlier invoices, so the figures can be checked against the PDFs.
    */
   function buildSummary(s, b, logo, pageSize, now) {
     const fmt = money.formatCents;
     b = b || {};
+    const d = s.drawer;
+    const receipts = s.count - d.invoiceCount;
     const dayText = receipt.formatDay(s.day);
     const { doc, pageW, pageH } = newDoc(pageSize, { title: 'Daily summary ' + s.day, subject: b.name || 'Daily summary' });
     const R = pageW - M;
 
-    let y = drawHeader(doc, {
-      b, logo, pageW,
-      title: 'DAILY SUMMARY',
-      meta: [['Date', dayText], ['Receipts', String(s.count)], ['Printed', receipt.formatDateTime(now.toISOString())]],
-    }) + 6;
+    const meta = [['Date', dayText], ['Receipts', String(receipts)]];
+    if (d.invoiceCount) meta.push(['Invoices', String(d.invoiceCount)]);
+    meta.push(['Printed', receipt.formatDateTime(now.toISOString())]);
+    let y = drawHeader(doc, { b, logo, pageW, title: 'DAILY SUMMARY', meta }) + 6;
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.3);
     doc.line(M, y, R, y);
     y += 6;
 
-    // ---- Totals ----
-    y = sectionTitle(doc, 'Totals', y, pageH);
+    // ---- Sales ----
+    y = sectionTitle(doc, 'Sales', y, pageH);
     y = gridTable(doc, y, null, [
-      ['Receipts', String(s.count)],
+      ['Receipts', String(receipts)],
+      ...(d.invoiceCount ? [['Invoices', String(d.invoiceCount)]] : []),
       ['Subtotal (excl. GST)', fmt(s.subtotalCents)],
       ['GST collected', fmt(s.gstCents)],
     ], { foot: ['Total (BZD)', fmt(s.totalCents)], width: 110, columnStyles: { 1: { cellWidth: 36 } } }) + 6;
@@ -485,27 +488,53 @@
       width: 110, columnStyles: { 1: { cellWidth: 30 }, 2: { cellWidth: 26 } },
     }) + 6;
 
-    // ---- Payment methods ----
-    y = sectionTitle(doc, 'Payment methods', y, pageH);
-    y = gridTable(doc, y, ['Method', 'Receipts', 'Amount'],
-      s.byPayment.map((p) => [p.label, String(p.count), fmt(p.totalCents)]),
-      { foot: ['Total', String(s.count), fmt(s.totalCents)], width: 110, columnStyles: { 1: { cellWidth: 22 }, 2: { cellWidth: 34 } } }) + 6;
+    // ---- Money in: with invoices, how sales turn into money in ----
+    if (summary.involvesInvoices(d)) {
+      y = sectionTitle(doc, 'Money in', y, pageH);
+      y = gridTable(doc, y, null, [
+        ['Sales', fmt(d.salesCents)],
+        ['On credit (not in the drawer)', (d.onCreditCents ? '-' : '') + fmt(d.onCreditCents)],
+        ['Payments received on earlier invoices', (d.receivedCents ? '+' : '') + fmt(d.receivedCents)],
+      ], { foot: ['Money in (BZD)', fmt(d.drawerCents)], width: 110, columnStyles: { 1: { cellWidth: 36 } } }) + 6;
+    }
 
-    // ---- Receipts ----
-    y = sectionTitle(doc, 'Receipts', y, pageH);
-    y = gridTable(doc, y, ['Receipt', 'Time', 'Customer', 'Payment', 'Subtotal', 'GST', 'Total'],
-      s.receipts.map((r) => [
-        r.number,
-        new Date(r.date).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase(),
-        (r.customer && r.customer.name) || 'Walk-in',
-        receipt.paymentLabel(r.paymentMethod),
-        fmt(r.subtotalCents), fmt(r.gstCents), fmt(r.totalCents),
-      ]),
+    // ---- Payment methods (the drawer) ----
+    const entries = d.byMethod.reduce((n, m) => n + m.receipts + m.payments, 0);
+    y = sectionTitle(doc, 'Payment methods', y, pageH);
+    y = gridTable(doc, y, ['Method', 'Receipts', 'Payments', 'Amount'],
+      d.byMethod.map((m) => [m.label, String(m.receipts), String(m.payments), fmt(m.totalCents)]),
       {
-        foot: ['Total', '', '', '', fmt(s.subtotalCents), fmt(s.gstCents), fmt(s.totalCents)],
-        rightFrom: 4,
-        columnStyles: { 1: { cellWidth: 18 }, 3: { cellWidth: 20 }, 4: { cellWidth: 24 }, 5: { cellWidth: 20 }, 6: { cellWidth: 24 } },
-      });
+        foot: ['Total', String(receipts), String(entries - receipts), fmt(d.drawerCents)], width: 130,
+        columnStyles: { 1: { cellWidth: 22 }, 2: { cellWidth: 22 }, 3: { cellWidth: 34 } },
+      }) + 6;
+
+    // ---- Receipts and invoices ----
+    const time = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+    if (s.receipts.length) {
+      y = sectionTitle(doc, d.invoiceCount ? 'Receipts and invoices' : 'Receipts', y, pageH);
+      y = gridTable(doc, y, ['Number', 'Time', 'Customer', 'Payment', 'Subtotal', 'GST', 'Total'],
+        s.receipts.map((r) => [
+          r.number,
+          time(r.date),
+          (r.customer && r.customer.name) || 'Walk-in',
+          calc.isInvoice(r) ? 'Invoice' : receipt.paymentLabel(r.paymentMethod),
+          fmt(r.subtotalCents), fmt(r.gstCents), fmt(r.totalCents),
+        ]),
+        {
+          foot: ['Total', '', '', '', fmt(s.subtotalCents), fmt(s.gstCents), fmt(s.totalCents)],
+          rightFrom: 4,
+          columnStyles: { 1: { cellWidth: 18 }, 3: { cellWidth: 20 }, 4: { cellWidth: 24 }, 5: { cellWidth: 20 }, 6: { cellWidth: 24 } },
+        }) + 6;
+    }
+
+    // ---- Payments received on earlier invoices ----
+    if (d.received.length) {
+      y = sectionTitle(doc, 'Payments received on earlier invoices', y, pageH);
+      y = gridTable(doc, y, ['Payment', 'Invoice date', 'Customer', 'Method', 'Amount'],
+        d.received.map((p) => [p.ref, receipt.formatDate(p.invoice.date), (p.invoice.customer && p.invoice.customer.name) || '',
+          receipt.paymentLabel(p.method), fmt(p.amountCents)]),
+        { foot: ['Total', '', '', '', fmt(d.receivedCents)], rightFrom: 4, columnStyles: { 1: { cellWidth: 26 }, 3: { cellWidth: 20 }, 4: { cellWidth: 26 } } });
+    }
 
     if (s.excluded.voided) {
       y += 6;

@@ -165,12 +165,8 @@ test('WhatsApp buttons: wa.me links with the 501 code for customers with a phone
 // ---- Step 6: quote conversion (same fixture; runs last because it converts a quote) ----
 
 const quoteCardText = () => evaluate(`document.querySelector('.quote-card').innerText`);
-const followRows = () => evaluate(`[...document.querySelectorAll('.follow-up .rank-list li')].map((li) => ({
-  name: li.querySelector('.rank-name').textContent, href: li.querySelector('.rank-name').getAttribute('href'),
-  sub: li.querySelector('.rank-sub').textContent, value: li.querySelector('.rank-value').textContent,
-  wa: li.querySelector('a.wa-btn') ? li.querySelector('a.wa-btn').href : '' }))`);
 
-test('Quote conversion for October and the follow-up list match the fixture', async () => {
+test('Quote conversion for October matches the fixture; the quote follow-up list is gone (Payments due replaced it)', async () => {
   await customRange('2026-10-01', '2026-10-31');
   const t = await quoteCardText();
   assert.match(t, /Quotes sent\s+2/);
@@ -179,24 +175,12 @@ test('Quote conversion for October and the follow-up list match the fixture', as
   assert.match(t, /Open quotes value\s+\$0\.00/);
   await customRange('2026-01-01', '2026-01-31');
   assert.match(await quoteCardText(), /Conversion rate\s+—/);
-
-  // Keep QT-0003 open whatever day the test runs (its fixture valid-until is 29 Nov 2026).
-  await evaluate(`(async () => { const q = await db.get('quotes', 3); await db.put('quotes', { ...q, validUntil: '2099-12-31' }); return true; })()`);
-  await evaluate(`location.hash = '#/new'; true`);
-  await page.waitFor(`location.hash === '#/new'`, 'New');
-  await evaluate(`location.hash = '#/stats'; true`);
-  await page.waitFor(`!!document.querySelector('.follow-up')`, 'Stats');
-  const rows = await followRows();
-  // Open quotes only: QT-0003. QT-0002 (expired) is counted in the note below the list.
-  assert.deepEqual(rows.map((r) => [r.name, r.value, r.href]), [['Ana Lopez', '$40.00', '#/quote/3']]);
-  assert.match(rows[0].sub, /^QT-0003 · (today|\d+ days? old)$/);
-  assert.ok(rows[0].wa.startsWith('https://wa.me/5016227777?text='), rows[0].wa);
-  assert.equal(decodeURIComponent(rows[0].wa.split('?text=')[1]),
-    'Hi Ana, just following up on quotation QT-0003 for $40.00 from Fixture Shop. Would you like to go ahead? Happy to answer any questions.');
-  assert.match(await evaluate(`document.querySelector('.follow-up').innerText`), /1 expired quote can still be converted\. See Quotes/);
+  // No quote follow-up card any more; this fixture has no invoices, so no Owed to you / Payments due either.
+  assert.equal(await evaluate(`!!document.querySelector('.follow-up')`), false);
+  assert.equal(await evaluate(`!!document.querySelector('.payments-due, .owed-tile')`), false);
 });
 
-test('converting a quote through the app removes it from follow-ups, updates the rate, and the link survives export -> import', async () => {
+test('converting a quote through the app updates the rate, and the link survives export -> import', async () => {
   // Convert QT-0003 the way New Receipt does: db.saveConvertedReceipt (one transaction).
   await evaluate(`(async () => {
     const q = await db.get('quotes', 3);
@@ -207,10 +191,8 @@ test('converting a quote through the app removes it from follow-ups, updates the
   await evaluate(`location.hash = '#/new'; true`);
   await page.waitFor(`location.hash === '#/new'`, 'New');
   await evaluate(`location.hash = '#/stats'; true`);
-  await page.waitFor(`!!document.querySelector('.follow-up')`, 'Stats');
+  await page.waitFor(`!!document.querySelector('.quote-card')`, 'Stats');
   await customRange('2026-11-01', '2026-11-30');
-  assert.deepEqual(await followRows(), [], 'QT-0003 left the follow-up list');
-  assert.match(await evaluate(`document.querySelector('.follow-up').innerText`), /No open quotes to follow up\./);
   const t = await quoteCardText();
   assert.match(t, /Converted to receipts\s+1/);
   assert.match(t, /Conversion rate\s+50%/);
