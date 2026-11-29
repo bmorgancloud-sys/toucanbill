@@ -125,6 +125,44 @@ test.after(async () => {
 for (const width of WIDTHS) {
   test(`every screen fits ${width}px with no sideways scroll`, async () => {
     await page.setWidth(width);
+    // The update popup (js/update.js, as a preview) fits on screen; "Later" leaves the header chip, which stays for
+    // every screen below. The chip is a 48px tap target but doesn't make the header taller.
+    await evaluate(`appUpdate.preview(), true`);
+    await page.waitFor(`!!document.querySelector('dialog.update-pop[open]')`, 'update popup');
+    await page.sleep(500);   // the pop-in animation
+    const pop = await evaluate(`(() => {
+      const d = document.querySelector('dialog.update-pop[open]'), r = d.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, scrolls: d.scrollWidth > d.clientWidth,
+        title: d.querySelector('h2').scrollWidth <= d.querySelector('h2').clientWidth,
+        buttons: [...d.querySelectorAll('button')].map((b) => { const x = b.getBoundingClientRect();
+          return { text: b.textContent, right: x.right, h: x.height, cut: b.scrollWidth > b.clientWidth }; }) };
+    })()`);
+    assert.ok(pop.left >= 0 && pop.right <= width + 0.5 && pop.top >= 0 && pop.bottom <= 800.5, `update popup on screen at ${width}px: ${JSON.stringify(pop)}`);
+    assert.ok(!pop.scrolls && pop.title, `update popup: nothing sticks out sideways at ${width}px`);
+    for (const b of pop.buttons) assert.ok(b.h >= 48 && !b.cut && b.right <= pop.right, `popup button "${b.text}" whole and 48px+ tall at ${width}px`);
+    // The headline is picked at random: every line must fit, so set each in turn and measure again.
+    const misfits = await evaluate(`(() => {
+      const d = document.querySelector('dialog.update-pop[open]'), t = d.querySelector('h2'), was = t.textContent, bad = [];
+      for (const line of appUpdate.LINES) {
+        t.textContent = line;
+        const r = d.getBoundingClientRect();
+        if (r.top < 0 || r.bottom > 800.5 || d.scrollWidth > d.clientWidth || d.scrollHeight > d.clientHeight
+          || t.scrollWidth > t.clientWidth) bad.push(line);
+      }
+      t.textContent = was;
+      return bad;
+    })()`);
+    assert.deepEqual(misfits, [], `every update headline fits the popup at ${width}px`);
+    await evaluate(`[...document.querySelectorAll('dialog.update-pop button')].find((b) => b.textContent === 'Later').click(), true`);
+    const chip = await evaluate(`(() => {
+      const c = document.querySelector('.app-header .update-chip'), head = document.querySelector('.app-header');
+      const r = c.getBoundingClientRect(), withChip = head.getBoundingClientRect().height;
+      c.hidden = true; const without = head.getBoundingClientRect().height; c.hidden = false;
+      return { right: r.right, h: r.height, withChip, without, open: !!document.querySelector('dialog[open]') };
+    })()`);
+    assert.ok(!chip.open, 'Later closed the popup');
+    assert.ok(chip.right <= width + 0.5 && chip.h >= 48, `header chip fits and is 48px+ tall at ${width}px`);
+    assert.equal(chip.withChip, chip.without, `the chip doesn't make the header taller at ${width}px`);
     const routes = [
       ['#/history', 'History'],
       ['#/receipt/' + ids.receipt, 'Receipt detail (voided)'],

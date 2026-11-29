@@ -46,7 +46,7 @@
   }
 
   async function navigate() {
-    if (appUpdate.reloadIfReady()) return; // a new version is waiting: load it on this route
+    if (appUpdate.onNavigate()) return; // a new version took over in another tab: load it on this route
     const seq = ++renderSeq;
     const { tab, params } = parseHash();
 

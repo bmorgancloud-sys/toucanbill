@@ -2,7 +2,7 @@
  * Service worker: cache-first offline shell.
  * When you add or rename a file the app loads, add it to ASSETS and bump CACHE_VERSION.
  */
-const CACHE_VERSION = 'toucanbill-v41';
+const CACHE_VERSION = 'toucanbill-v43';
 
 // Use './' for the shell, never 'index.html': some static servers redirect
 // /index.html, and a cached redirect breaks offline navigation.
@@ -60,7 +60,7 @@ const ASSETS = [
 // once; their update.js then reloads the page when it is safe.
 const LEGACY_CACHE = /^resibobz-v([1-9]|1[0-8])$/;
 
-// A new version installs, then waits: js/update.js shows "Update available, tap to reload"
+// A new version installs, then waits: js/update.js shows its update popup ("Update now")
 // and posts SKIP_WAITING when the user taps it. The first install has nothing to wait for.
 self.addEventListener('install', (event) => {
   event.waitUntil(

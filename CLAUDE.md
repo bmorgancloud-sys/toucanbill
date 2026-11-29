@@ -109,7 +109,7 @@ js/pdf.js           Letter/A4 receipt, quote, Daily Summary and monthly GST summ
 js/detail.js        Shared detail-screen parts: business card, Bill to, lines + totals, Share/Download PDF panel (also used by the Daily Summary)
 js/demo.js          Demo data (a separate test shop) for Settings > Developer > Load demo data (build() is pure, unit-tested)
 js/safety.js        Persistent storage, backup banner/export, "Something went wrong" bar, nearly-full warning, notSaved() (pure helpers unit-tested)
-js/update.js        Service worker registration + "Update available, tap to reload" prompt
+js/update.js        Service worker registration + the update popup (random Kriol headline) and header "Update" chip
 js/app.js           Router, nav, view rendering
 js/views/*.js       One file per tab: new, history, quotes, stats, products, customers, settings; plus receipt (detail,
                     #/receipt/<id>), invoices (list, #/invoices), invoice (detail, #/invoice/<id>) and invoice-edit
@@ -138,18 +138,36 @@ Script load order in `index.html` matters: money, receipt, filter, calc, summary
 ## Updates
 
 `sw.js` is cache-first, so after a deploy the page keeps running the old code while the new worker
-installs. The new worker then **waits** (no `skipWaiting` on install) and `js/update.js` shows a fixed
-"Update available, tap to reload" button at the top. Tapping it posts `SKIP_WAITING`; on `controllerchange`
-the page reloads. If something unsaved is on screen it asks first ("Not now" keeps it): the New Receipt draft
-(`Views.new.hasDraft()`, which includes a quote conversion in progress), Settings, product/customer edit
-forms, the quote editor and the invoice editor. A waiting worker is offered again on every load, and activates by itself
+installs. The new worker then **waits** (no `skipWaiting` on install) and `js/update.js` shows (from v43):
+- **A popup** (`dialog.update-pop`): the toucan icon hopping in over a blue band with sparkles, a Belize Kriol headline
+  picked at random each time it opens, never twice in a row (`UPDATE_LINES` in update.js, the user's five lines, e.g.
+  "🦜 Di toucan bring sumting new! Tap ya"; `appUpdate.LINES`; layout.e2e.js checks every line fits), then in English
+  "A new version of Toucan Bill is ready. Updating takes just a second, and your receipts stay safe on this phone.",
+  **Update now** / **Later**. It opens by itself once per page load and only at a calm moment (`calm()`): never
+  over unsaved typing, another dialog, or a just-saved document (`#/…/saved`, about to be shared); otherwise at
+  the next calm navigation (`appUpdate.onNavigate()`, called by the router). Once it has opened (any way), Later
+  means later for that page load. Settings > "Check for updates" opens it straight away.
+- **A white "Update" chip** (`.update-chip`, toucan + "Update") in the header, until the update is done. Later, a tap
+  outside or Back close the popup and keep the chip; the chip opens it again. 48px tap target, header height unchanged.
+- Animations (pop-in, hop, twinkle, chip glow) are off under `prefers-reduced-motion`. No `<dialog>` support (iOS
+  before 15.4): no popup, and the chip updates straight away.
+Update now posts `SKIP_WAITING`; on `controllerchange` the page reloads. If something unsaved is on screen it asks
+first ("Not now" keeps it and the chip): the New Receipt draft (`Views.new.hasDraft()`, which includes a quote
+conversion in progress), Settings, product/customer edit forms, the quote editor and the invoice editor. Before
+reloading it sets sessionStorage `resibobz.justUpdated` (a time), and the new page toasts "All set! Toucan Bill is up
+to date." (within 2 minutes, once). Opening the app with `?update-preview` (or `appUpdate.preview()`) shows the popup
+and chip with no update, to look at them; Update now then toasts that it was a preview.
+**Installs up to v41 run the old code**, which shows the old blue "Update available, tap to reload" bar: the update
+to v43 still looks like that; later updates show the popup. (The old-version update tests still tap `.update-bar`.)
+A waiting worker is offered again on every load, and activates by itself
 once every tab is closed. Other tabs that see the new worker take control reload straight away if nothing
 is unsaved, otherwise at the next navigation once the draft is empty. The first install shows no prompt.
 Installs up to `resibobz-v18` had no prompt, so `sw.js` skips waiting once when it finds one of those caches.
 iOS resumes an installed app without reloading it, so `update.js` also calls `registration.update()` on
 `visibilitychange` → visible and every 30 minutes while visible. Settings > App shows "App version" (the
 controlling worker's `CACHE_VERSION`, asked via a `GET_VERSION` message) and "Check for updates"
-(`appUpdate.check()`: shows the prompt if a worker is waiting, else toasts "You're up to date").
+(`appUpdate.check()`: opens the popup if a worker is waiting, else toasts "You're up to date").
+`tests/browser/update.e2e.js` covers all of this; `layout.e2e.js` checks the popup and chip at every width.
 
 ## Navigation
 
