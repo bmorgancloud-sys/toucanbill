@@ -90,7 +90,7 @@ async function updateFromLive(fill) {
     await evaluate(`window.__old = true; [...document.querySelectorAll('dialog.update-pop[open] button')].find((b) => b.textContent.trim() === 'Update now').click(); true`);
     await waitFor(`!window.__old && typeof receipt === 'object' && typeof receipt.showsGst === 'function' && !!document.querySelector('#view > div')`, 'reload into the new version', 15000);
     assert.equal(await evaluate('appUpdate.version()'), NEW_CACHE);
-    // The release message: this phone has receipts, so the invoices line shows once as a toast after the update.
+    // The release message: this phone has receipts, so the release line (back-dating) shows once as a toast after the update.
     await waitFor(`localStorage.getItem('resibobz.lastReleaseShown') === appRelease.id`, 'release marked as shown', 5000);
     const whatsNew = await evaluate(`(document.querySelector('.whats-new') || {}).textContent || ''`);
     const after = await evaluate(SNAPSHOT);
@@ -110,7 +110,7 @@ function assertOnlyGstAdded(before, after, value) {
   assert.deepEqual(after.rows.settings.filter((r) => r.key !== 'gstEnabled'), before.rows.settings, 'every old setting unchanged');
   assert.deepEqual(after.rows.settings.filter((r) => r.key === 'gstEnabled'), [{ key: 'gstEnabled', value }]);
   assert.deepEqual(harness.withoutAdded(after).local, before.local, 'localStorage unchanged except the release message key');
-  assert.equal(after.local['resibobz.lastReleaseShown'], 'invoices-v1');
+  assert.equal(after.local['resibobz.lastReleaseShown'], 'backdate-v1');
 }
 
 test('update from the live version with GST receipts: Charge GST comes out on, nothing stored changes', async () => {
@@ -124,7 +124,7 @@ test('update from the live version with GST receipts: Charge GST comes out on, n
     await db.putMany({ products: [{ name: 'Test Product B', unit: '', priceCents: 550, zeroRated: true }] });`);
   try {
     assertOnlyGstAdded(before, after, true);
-    assert.match(whatsNew, /Invoices are here!/, 'the what\'s-new toast showed after the update');
+    assert.match(whatsNew, /Forgot a sale\? Now yu can back-date it!/, 'the what\'s-new toast showed after the update');
     const { evaluate, waitFor } = page;
     // New still charges GST, as before.
     await evaluate(`location.hash = '#/new'; true`);

@@ -14,8 +14,9 @@
   // RELEASE_ID: a new value for each release. UPDATE_LINES[0]: that release's line, shown the first time (in the update
   // popup, and once as a toast after the update, js/update.js). The popup then picks any line at random.
   // "\n" is a line break. Every line must fit the update popup at 320px (the layout browser test checks).
-  const RELEASE_ID = 'invoices-v1';
+  const RELEASE_ID = 'backdate-v1';
   const UPDATE_LINES = [
+    '📅 Forgot a sale? Now yu can back-date it!\nTap ya',
     '🦜 Di toucan bring sumting new!\n🧾 Invoices are here! Tap ya',
     '🦜 Di toucan bring sumting new! Tap ya',
     '🔥 Fresh like hot Johnny cake! Tap fi reload',
