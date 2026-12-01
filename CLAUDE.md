@@ -135,13 +135,15 @@ js/editor.js        Shared document editor (customer, lines, live totals, valida
 js/pdf.js           Letter/A4 receipt, quote, Daily Summary and monthly GST summary PDF (lazy-loads /lib on first use)
 js/detail.js        Shared detail-screen parts: business card, Bill to, lines + totals, Share/Download PDF panel (also used by the Daily Summary)
 js/demo.js          Demo data (a separate test shop) for Settings > Developer > Load demo data (build() is pure, unit-tested)
+js/logo.js          Business logo processing (logoUtil.process / TYPES), shared by Settings and the welcome
 js/safety.js        Persistent storage, backup banner/export, "Something went wrong" bar, nearly-full warning, notSaved() (pure helpers unit-tested)
 js/update.js        Service worker registration + the update popup (random Kriol headline) and header "Update" chip
 js/app.js           Router, nav, view rendering
 js/views/*.js       One file per tab: new, history, quotes, stats, products, customers, settings; plus receipt (detail,
                     #/receipt/<id>), invoices (list, #/invoices), invoice (detail, #/invoice/<id>) and invoice-edit
                     (#/invoice/<id>/edit), quote (detail,
-                    #/quote/<id>) and quote-edit (#/quote/new, #/quote/<id>/edit), summary (#/summary[/YYYY-MM-DD])
+                    #/quote/<id>) and quote-edit (#/quote/new, #/quote/<id>/edit), summary (#/summary[/YYYY-MM-DD]),
+                    welcome (#/welcome, first run only)
 lib/                Vendored third-party libs (jsPDF, autotable, Chart.js); versions in lib/README.md
 icons/              App icons: favicon.svg (source), favicon-32, apple-touch-icon (180), 192/512 PNGs, maskable 512 PNG
 tests/              node:test unit tests for the pure modules
@@ -160,7 +162,7 @@ tools/server.js     Dev static server (Node built-ins, port 3000). Not loaded by
 ```
 
 Keep files small and single-purpose. Add new files under `js/` instead of growing `app.js`.
-Script load order in `index.html` matters: money, receipt, filter, calc, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, views, update, then app.
+Script load order in `index.html` matters: money, receipt, filter, calc, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, logo, views, update, then app.
 
 ## Updates
 
@@ -390,6 +392,31 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   Payment instructions** (`paymentInstructions`, up to 600 characters) goes on invoice PDFs and WhatsApp reminders. It
   is an optional setting (`db.OPTIONAL_SETTINGS`): `ensureDefaults` never writes it (an update writes nothing), and
   `replaceAll` carries it through an import when the file has it. `tests/browser/invoice-ui.e2e.js` covers Step 5 too.
+
+## First-run welcome (branch feature/welcome, toucanbill-v51)
+
+Same pattern as Toucan Tab's welcome. `#/welcome` (`js/views/welcome.js`), three steps: **business name** (required to
+go on) → **phone + address** (optional) → **logo** (optional, `logoUtil`), with Back keeping what was typed and a
+"GST-registered? Turn on Charge GST in Settings" note (GST stays off on a new install). **Skip setup** on every step.
+Nothing is written until Finish (business name/phone/address over the existing business object, so email and TIN are
+kept; logo if chosen; `setupDone: true`) or Skip (only `setupDone: true`); both go to `#/new` with a toast. Step 1 also
+has **"Just looking? Try demo data"** (confirm, then `db.startDemo(demo.build())`, reload on `#/stats`) and **"Moving
+from another phone? Restore a backup"** (a link to `#/settings/backup`). The bottom nav is hidden while it shows
+(`body.onboarding`, set by the router).
+- **When:** `app.js` start, after `ensureDefaults`, on the real database only (never test or demo), whatever the hash:
+  `db.isFreshInstall()` (reads only) = no `setupDone`, no business name (blank counts as none) and no products,
+  customers, receipts or quotes. Every live shop has a name or a record, so **no live shop ever sees it**, and an update
+  writes nothing. Leaving the demo on a fresh install shows it again.
+- **`setupDone`** is a settings row written only by Finish/Skip: not in `DEFAULT_SETTINGS` or `OPTIONAL_SETTINGS`, and
+  device-only (`backup.js` `DEVICE_KEYS`): never exported. An import (`replaceAll`) clears it like every other row, so
+  a phone whose import brings no name and no records shows the welcome again.
+- **Tests:** `tests/browser/harness.js` skips it on every fresh test app (saves `setupDone` with the GST setting, then
+  reloads) unless `open(hash, { welcome: true })`. History/Quotes "export, clear, import" tests now reach Settings >
+  Backup through the welcome's restore link. `tests/browser/welcome.e2e.js`: the steps, Finish/Skip, what is stored,
+  320/360/390px and 48px targets, never for a named shop or one with any record, an update from the live 69ac69b with
+  data (nothing stored changes, no welcome), the restore link and the demo round trip.
+- `.logo-actions label.btn` keeps "Choose image" a centred button (it sat at the top of its box in Settings too).
+- The install guide's "First time you open it" steps describe the welcome (3 questions, first receipt, Restore a backup).
 
 ## Back-dating (branch feature/backdate, toucanbill-v47)
 

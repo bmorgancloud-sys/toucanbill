@@ -41,6 +41,7 @@
     invoices:  { title: 'Invoices', nav: 'history' }, // the Invoices side of History
     quote:     { title: 'Quote', nav: 'quotes' },   // #/quote/<id>, #/quote/new, #/quote/<id>/edit
     summary:   { title: 'Daily summary', nav: 'history' }, // #/summary[/YYYY-MM-DD]
+    welcome:   { title: 'Welcome' },                 // first run only (views/welcome.js); no tab, no bottom nav
   };
   const DEFAULT_TAB = 'new';
 
@@ -67,6 +68,7 @@
     const { tab, params } = parseHash();
 
     viewEl.dataset.view = tab; // lets a view widen the page (Stats uses up to 1000px on desktop)
+    document.body.classList.toggle('onboarding', tab === 'welcome'); // the welcome hides the bottom nav
     const navTab = TABS[tab].nav || tab;
     navLinks.forEach((a) => {
       const active = a.dataset.route === navTab;
@@ -136,6 +138,14 @@
       document.body.insertBefore(
         ui.h('p', { class: 'banner', role: 'alert' }, 'Storage is unavailable. Data cannot be saved on this device.'),
         viewEl);
+    }
+
+    // First run: a fresh install (never set up or skipped, no business name, nothing saved) starts on the welcome.
+    // Never on the test or demo data, and never for a live shop (it has a name or a record). Reads only.
+    if (!db.isTestDb && !db.isDemoDb && location.hash !== '#/welcome') {
+      try {
+        if (await db.isFreshInstall()) history.replaceState(null, '', '#/welcome');
+      } catch (err) { console.error(err); }
     }
 
     window.addEventListener('hashchange', navigate);

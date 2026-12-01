@@ -34,8 +34,8 @@
   const calc = typeof module !== 'undefined' && module.exports ? require('./calc.js') : root.calc;
   const COUNTER_TYPES = ['receipt', 'quote'];
   const LIST_KEYS = ['products', 'customers', 'receipts', 'quotes'];
-  /** Settings that belong to this device or to the counters section, never to `settings`. */
-  const DEVICE_KEYS = ['lastBackupAt', 'counter_receipt', 'counter_quote'];
+  /** Settings that belong to this device or to the counters section, never to `settings`. setupDone: the first-run welcome. */
+  const DEVICE_KEYS = ['lastBackupAt', 'counter_receipt', 'counter_quote', 'setupDone'];
 
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const isInt = (v) => Number.isSafeInteger(v);

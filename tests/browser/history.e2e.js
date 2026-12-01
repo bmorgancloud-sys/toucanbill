@@ -49,8 +49,8 @@ async function searchFor(q) {
   await page.sleep(350); // 200ms debounce + render
 }
 
-/** Everything in the database, minus the device-only lastBackupAt. */
-const dumpAll = () => evaluate(`db.dumpAll().then((d) => { delete d.settings.lastBackupAt; return d; })`);
+/** Everything in the database, minus the device-only lastBackupAt and setupDone (the welcome; never in a backup). */
+const dumpAll = () => evaluate(`db.dumpAll().then((d) => { delete d.settings.lastBackupAt; delete d.settings.setupDone; return d; })`);
 
 async function chooseFile(name, text) {
   const file = path.join(tmp, name);
@@ -253,6 +253,9 @@ test('4. export, clear everything, import: all data matches and numbering contin
   // Clear all data, then check it really is gone after a reload.
   await evaluate(`Promise.all(db.STORES.map((s) => db.clear(s))).then(() => true)`);
   await page.reloadAt('#/settings');
+  // A wiped phone is a fresh install: it opens on the welcome, whose "Restore a backup" link opens Settings > Backup.
+  await waitFor(`location.hash === '#/welcome' && !!document.getElementById('welcome-restore')`, 'the welcome after reload');
+  await evaluate(`document.getElementById('welcome-restore').click(); true`);
   await waitFor(`!!document.getElementById('backup')`, 'settings after reload');
   assert.equal(await evaluate(`db.count('receipts')`), 0);
   assert.equal(await evaluate(`db.getSetting('logo')`), null);
