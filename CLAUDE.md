@@ -416,6 +416,7 @@ from another phone? Restore a backup"** (a link to `#/settings/backup`). The bot
   320/360/390px and 48px targets, never for a named shop or one with any record, an update from the live 69ac69b with
   data (nothing stored changes, no welcome), the restore link and the demo round trip.
 - `.logo-actions label.btn` keeps "Choose image" a centred button (it sat at the top of its box in Settings too).
+- The install guide's "First time you open it" steps describe the welcome (3 questions, first receipt, Restore a backup).
 
 ## Back-dating (branch feature/backdate, toucanbill-v47)
 
