@@ -272,6 +272,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); out
 }
 .logo-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .logo-actions { flex: 1; min-width: 0; display: grid; gap: 8px; }
+/* "Choose image" is a <label class="btn"> inside .field, whose `.field label` rule (block, small, margin) would
+   push its text to the top: keep it a centred button like Remove (Settings and the welcome). */
+.logo-actions label.btn { display: inline-flex; align-items: center; justify-content: center; margin-bottom: 0; font-size: 1rem; }
 .file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .file-input:focus-visible + label { outline: 3px solid var(--text); outline-offset: 2px; }
 
@@ -854,3 +857,28 @@ a.rank-name:hover { text-decoration: underline; }
 /* Back-dated records: "Entered 29 Nov" on list rows, "Entered 29 Nov 2026, 3:45 pm" on detail screens (app only) */
 .list-entered { font-style: italic; }
 .detail-entered { font-style: italic; }
+
+/* ---- First-run welcome (views/welcome.js, #/welcome): a fresh install only; the bottom nav is hidden meanwhile ---- */
+body.onboarding .bottom-nav { display: none; }
+body.onboarding .app-main { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.welcome-wrap { max-width: 520px; margin: 0 auto; }
+.welcome { padding-top: 14px; }
+.welcome-step { margin: 0; color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+.welcome-dots { display: flex; gap: 6px; margin: 6px 0 14px; }
+.welcome-dots .dot { width: 28px; height: 6px; border-radius: 3px; background: var(--border); }
+.welcome-dots .dot.on, .welcome-dots .dot.done { background: var(--brand); }
+.welcome-logo { display: block; margin: 0 auto 8px; border-radius: 16px; }
+.welcome .welcome-title { margin: 0 0 8px; font-size: 1.3rem; }
+.welcome-intro { margin: 0 0 16px; }
+.welcome-note { margin: 8px 0 0; font-size: 0.875rem; color: var(--muted); }
+.welcome-actions { display: flex; gap: 8px; margin-top: 16px; }
+.welcome-actions .btn { flex: 1; min-width: 0; }
+.welcome-skip { margin: 4px 0 0; text-align: center; }
+.btn-link {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: var(--tap); max-width: 100%; padding: 0 16px;
+  border: 0; background: transparent; color: var(--brand);
+  font: inherit; font-weight: 600; text-decoration: underline; text-align: center; cursor: pointer;
+}
+.btn-link:disabled { opacity: 0.5; cursor: default; }
+.btn-link:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }

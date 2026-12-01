@@ -125,8 +125,9 @@ async function connect(wsUrl) {
 
 /**
  * Start server + Chrome and open the app at `hash`. Returns page helpers and close().
+ * { welcome: true } keeps the first-run welcome (a fresh install then shows #/welcome whatever `hash` is).
  */
-async function open(hash = '#/new', { root, gst = true } = {}) {
+async function open(hash = '#/new', { root, gst = true, welcome = false } = {}) {
   const server = await serve(root);
   const base = `http://localhost:${server.address().port}/`;
   let chrome;
@@ -188,10 +189,13 @@ async function open(hash = '#/new', { root, gst = true } = {}) {
     await waitFor('typeof db === "object" && !!document.querySelector("#view > div")', 'app to start');
     // Tests written before Settings > Charge GST expect GST on new documents, so GST is turned on for them (as a GST
     // shop has it). { gst: false } keeps the new-install default (off). An older version (root) is left as it is.
-    if (!root && gst) {
-      await evaluate(`db.setSetting('gstEnabled', true).then(() => true)`);
+    // A fresh install opens on the first-run welcome (views/welcome.js); tests written before it skip it the way
+    // "Skip setup" does (setupDone), unless { welcome: true }.
+    if (!root && (gst || !welcome)) {
+      const values = { ...(gst ? { gstEnabled: true } : {}), ...(welcome ? {} : { setupDone: true }) };
+      await evaluate(`db.setSettings(${JSON.stringify(values)}).then(() => true)`);
       await reloadAt(hash);
-      await waitFor('typeof db === "object" && !!document.querySelector("#view > div")', 'app to restart with GST on');
+      await waitFor('typeof db === "object" && !!document.querySelector("#view > div")', 'app to restart with test settings');
     }
   } catch (err) {
     // Setup failed, so the test's after() has nothing to close: clean up here, or Chrome keeps

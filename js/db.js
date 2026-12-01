@@ -57,6 +57,10 @@
   const GST_KEY = 'gstEnabled';
   const gstOn = (settings) => !settings || settings[GST_KEY] !== false;
 
+  // First-run welcome (js/views/welcome.js): `setupDone` is written (true) only by its Finish or Skip, so an update
+  // writes nothing. Not in DEFAULT_SETTINGS or OPTIONAL_SETTINGS, and device-only (backup.js DEVICE_KEYS): never exported.
+  const SETUP_KEY = 'setupDone';
+
   let dbPromise = null;
 
   function upgrade(idb, oldVersion, tx) {
@@ -428,6 +432,24 @@
 
   // ---- Backup ----
 
+  /**
+   * First run: true when this database was never set up (no `setupDone`), has no business name and holds no
+   * products, customers, receipts, invoices or quotes. Reads only. Every live shop has a name or a record, so it is false.
+   */
+  async function isFreshInstall() {
+    const idb = await open();
+    const tx = idb.transaction(STORES, 'readonly');
+    const s = tx.objectStore('settings');
+    const [setup, business, ...counts] = await Promise.all([
+      promisify(s.get(SETUP_KEY)),
+      promisify(s.get('business')),
+      ...['products', 'customers', 'receipts', 'quotes'].map((name) => promisify(tx.objectStore(name).count())),
+    ]);
+    await txDone(tx);
+    const name = business && business.value && typeof business.value.name === 'string' ? business.value.name.trim() : '';
+    return !(setup && setup.value === true) && !name && counts.every((n) => n === 0);
+  }
+
   /** Everything in the database: { settings (merged over defaults), products, customers, receipts, quotes }. */
   async function dumpAll() {
     const idb = await open();
@@ -514,6 +536,8 @@
     DEFAULT_SETTINGS,
     OPTIONAL_SETTINGS,
     gstOn,
+    SETUP_KEY,
+    isFreshInstall,
     open,
     get, getAll, getAllByIndex, count, put, putMany, remove, clear,
     getSetting, setSetting, setSettings, getSettings, ensureDefaults,

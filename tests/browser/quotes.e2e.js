@@ -359,6 +359,9 @@ test('7. export, clear, import restores quotes and the QT counter; an old Phase 
 
   await evaluate(`Promise.all(db.STORES.map((s) => db.clear(s))).then(() => true)`);
   await page.reloadAt('#/settings');
+  // A wiped phone is a fresh install: it opens on the welcome, whose "Restore a backup" link opens Settings > Backup.
+  await waitFor(`location.hash === '#/welcome' && !!document.getElementById('welcome-restore')`, 'the welcome after reload');
+  await evaluate(`document.getElementById('welcome-restore').click(); true`);
   await waitFor(`!!document.getElementById('backup')`, 'settings after reload');
   assert.equal(await evaluate(`db.count('quotes')`), 0);
   assert.equal((await counters()).quote, 0);
