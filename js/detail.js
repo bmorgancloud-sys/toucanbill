@@ -125,5 +125,43 @@
     return { nodes: [shareBtn, hint, waBtn, downloadBtn], start };
   }
 
-  window.detail = { businessCard, billTo, linesAndTotals, sharePanel };
+  /**
+   * "Print / Share PDF" for a filtered list (History > Receipts and Invoices). A tap builds the PDF of what is listed
+   * right then and shows the usual share panel (Share PDF / Download PDF, or download + WhatsApp text) in its place.
+   * Call close() whenever the list changes, so an out-of-date PDF is never shared.
+   * current() -> { title, fileName, waText, spec } (spec for pdf.listBlob) for what is on screen now.
+   */
+  function listShare(current) {
+    const btn = h('button', { type: 'button', class: 'btn btn-secondary btn-block list-share-btn' }, 'Print / Share PDF');
+    const box = h('div', { class: 'list-share', hidden: true });
+    btn.addEventListener('click', () => {
+      const c = current();
+      const panel = sharePanel(null, {
+        shareTitle: c.title, shareText: c.waText, waText: c.waText, fileName: c.fileName,
+        makeBlob: () => pdf.listBlob(c.spec),
+      });
+      box.replaceChildren(...panel.nodes);
+      box.hidden = false;
+      btn.hidden = true;
+      panel.start();
+    });
+    function close() {
+      box.hidden = true;
+      box.replaceChildren();
+      btn.hidden = false;
+    }
+    return { nodes: [btn, box], close };
+  }
+
+  /** "Receipts" or "Invoices" + the filters + totals rows, as one WhatsApp / share text. */
+  function listText(business, title, filters, totals) {
+    return [
+      (business && business.name ? business.name + ' · ' : '') + title,
+      ...filters.map(([k, v]) => k + ': ' + v),
+      '',
+      ...totals.map(([k, v]) => k + ': ' + v),
+    ].join('\n');
+  }
+
+  window.detail = { businessCard, billTo, linesAndTotals, sharePanel, listShare, listText };
 })();

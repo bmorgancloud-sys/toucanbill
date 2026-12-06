@@ -76,21 +76,34 @@
   }
 
   /**
-   * The Invoices list filter chips (History > Invoices). "Unpaid" is nothing paid or part paid and not overdue yet;
-   * overdue invoices (part paid or not) are only under "Overdue".
+   * The Invoices list status chips (History > Invoices). Each id is a status() value, so every invoice is under
+   * exactly one chip: an overdue invoice (balance > 0, past its due date, part paid or not) only under Overdue.
    */
   const LIST_FILTERS = [
     { id: 'all', label: 'All' },
     { id: 'unpaid', label: 'Unpaid' },
-    { id: 'overdue', label: 'Overdue' },
+    { id: 'partial', label: 'Part paid' },
     { id: 'paid', label: 'Paid' },
-    { id: 'void', label: 'Void' },
+    { id: 'overdue', label: 'Overdue' },
+    { id: 'void', label: 'Voided' },
   ];
 
-  /** The list filter an invoice falls under: its status, with part paid counted as unpaid. */
-  function listStatus(r, now = new Date()) {
-    const s = status(r, now);
-    return s === 'partial' ? 'unpaid' : s;
+  /**
+   * Totals of a listed set of invoices: { count, voided, invoicedCents, paidCents, owedCents, overdueCents }.
+   * count includes void invoices; their money is left out of every total (as voided receipts are).
+   */
+  function listTotals(list, now = new Date()) {
+    const t = { count: 0, voided: 0, invoicedCents: 0, paidCents: 0, owedCents: 0, overdueCents: 0 };
+    for (const r of list || []) {
+      t.count++;
+      if (r.voided) { t.voided++; continue; }
+      const owed = balance(r);
+      t.invoicedCents += r.totalCents;
+      t.paidCents += amountPaid(r);
+      t.owedCents += owed;
+      if (status(r, now) === 'overdue') t.overdueCents += owed;
+    }
+    return t;
   }
 
   /** What a list of invoices still owes: { count, owedCents, overdueCents }. Void invoices owe nothing. */
@@ -416,7 +429,7 @@
   const api = {
     reminderText, balanceFor,
     DUE_DAYS, STATUSES, LIST_FILTERS, kindOf, isInvoice, invoiceDay, defaultDueDate,
-    amountPaid, balance, status, statusLabel, listStatus, owedSummary, daysOverdue,
+    amountPaid, balance, status, statusLabel, listTotals, owedSummary, daysOverdue,
     validateDueDate, validatePayment, paymentProblem, paymentDayLimits, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,
     addPayment, removeLastPayment, editInvoice, customerBalances,
   };

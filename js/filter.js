@@ -157,6 +157,47 @@
     return { count: list.length, active: list.length - voided, voided, totalCents, gstCents };
   }
 
+  /** Local Date -> "05 Dec 2026" (as receipt.formatDay). */
+  function dayText(d) {
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  /**
+   * The date filter in words, for a printed or shared list: "All dates", "Today, 05 Dec 2026",
+   * "This week, 30 Nov 2026 to 06 Dec 2026", "This month, December 2026", "01 Nov 2026 to 05 Dec 2026",
+   * "From 01 Nov 2026", "Up to 05 Dec 2026".
+   */
+  function rangeText(preset, now = new Date(), fromDay = '', toDay = '') {
+    const { from, to } = dateRange(preset, now, fromDay, toDay);
+    const last = to && new Date(to.getFullYear(), to.getMonth(), to.getDate() - 1);
+    switch (preset) {
+      case 'today': return 'Today, ' + dayText(from);
+      case 'week': return 'This week, ' + dayText(from) + ' to ' + dayText(last);
+      case 'month': return 'This month, ' + from.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+      case 'custom':
+        if (from && last) return dayText(from) + ' to ' + dayText(last);
+        if (from) return 'From ' + dayText(from);
+        if (last) return 'Up to ' + dayText(last);
+        return 'All dates';
+      default: return 'All dates';
+    }
+  }
+
+  /**
+   * The filters behind a list, as [label, value] rows for its PDF and WhatsApp text:
+   * Dates, then Status (when `statuses` is given: the chip options), then Search (only when there is one).
+   */
+  function describe(opts = {}, statuses = null) {
+    const rows = [['Dates', rangeText(opts.preset || 'all', opts.now || new Date(), opts.fromDay, opts.toDay)]];
+    if (statuses) {
+      const s = statuses.find((x) => x.id === (opts.status || 'all'));
+      rows.push(['Status', s ? s.label : 'All']);
+    }
+    const q = String(opts.query || '').trim();
+    if (q) rows.push(['Search', '"' + q + '"']);
+    return rows;
+  }
+
   /** True when there are receipts and no backup in the last `days` days. */
   function needsBackup(lastBackupAt, receiptCount, now = new Date(), days = 7) {
     if (!receiptCount) return false;
@@ -167,7 +208,7 @@
 
   const api = {
     PRESETS, STATUSES,
-    parseDay, dayString, dateRange, matchesQuery, apply, summarize, needsBackup,
+    parseDay, dayString, dateRange, rangeText, describe, matchesQuery, apply, summarize, needsBackup,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

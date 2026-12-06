@@ -283,6 +283,14 @@ Today / Week (Monday start) / Month / All / Custom (inclusive From/To), shown wi
 Quotes uses the same component): one row of equal-width 48px buttons styled like the segmented rows, never scrolling.
 Keep chip labels to about 6 characters so five fit at 320px; longer ones (Quotes statuses) pass `wrapNarrow` and show
 3 + 2 below 440px. Custom reveals From/To. Status All / Active / Voided.
+The search box + date chips are one component, `ui.searchAndDates({ state, label, onChange })`, shared by Receipts
+and Invoices (Quotes still has its own copy). Dates are the record's `date` (the sale date), so a back-dated sale
+filters on its sale day.
+- **Print / Share PDF** (both History lists, `detail.listShare`): the tap builds `pdf.listBlob(spec)` of exactly
+  what is listed (filters as `filter.describe` rows with `filter.rangeText`, the totals, one row per record; void
+  ones listed, marked, not counted) and shows the usual `detail.sharePanel` (Share PDF / Download, or download +
+  WhatsApp text from `detail.listText`). Any filter change closes the panel, so a stale PDF is never shared. Hidden
+  when nothing is listed. File `receipts-YYYY-MM-DD.pdf` / `invoices-YYYY-MM-DD.pdf`. Test: `tests/browser/list-share.e2e.js`.
 
 ## Daily Summary
 
@@ -370,10 +378,13 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   that payment). WhatsApp: `receipt.summaryText` (invoice: paid, balance due, due date) and `receipt.paymentText`.
 - **List (Step 3):** History has a Receipts / Invoices switch (`Views.history.listSwitch`). `#/history` lists receipts
   only (its total no longer includes invoices); `#/invoices` (views/invoices.js; not `#/history/invoices`, which is the
-  old-link redirect) lists invoices newest first with the History search and chips All / Unpaid / Overdue / Paid / Void
-  (`calc.LIST_FILTERS`; `calc.listStatus`: Unpaid = nothing or part paid and not overdue; overdue ones only under
-  Overdue). Rows: number, status badge, customer, date, "N days overdue", "$X owed" / "of $total" (void struck
-  through). Summary: "N invoices · $X owed ($Y overdue)" (`calc.owedSummary`, void owes nothing).
+  old-link redirect) lists invoices newest first with the History search and date chips (`ui.searchAndDates`, by invoice date) and
+  status chips All / Unpaid / Part paid / Paid / Overdue / Voided (`calc.LIST_FILTERS`, `chips-3x2`: 3 + 3 under
+  720px). Each chip id is a `calc.status` value (`statusOf: calc.status`), so an invoice is under one chip only:
+  overdue (balance > 0, past due) only under Overdue. Rows: number, status badge, customer, date, "N days overdue",
+  "$X owed" / "of $total" (void struck through). Totals line (`calc.listTotals`): "N invoices · Invoiced $X · Paid
+  $Y · Balance $Z ($W overdue) · 1 void, not counted" (void listed, its money never counted). `Views.invoices.filterTo`
+  resets status and dates to All.
 - `tests/browser/invoice-ui.e2e.js` covers Steps 2 and 3.
 - **Reports (Step 4):** Stats shows, under the Today / week / month tiles and only once an invoice exists, **Owed to you**
   (`statsUi.owedTile`: `calc.owedSummary` total, overdue part, open invoices and customers) and **Payments due**

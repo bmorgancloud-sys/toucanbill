@@ -246,12 +246,25 @@ for (const width of WIDTHS) {
     const halves = await evaluate(`[...document.querySelectorAll('.list-switch label')].map((l) => ({ text: l.textContent, right: l.getBoundingClientRect().right, h: l.getBoundingClientRect().height, cut: l.scrollWidth > l.clientWidth }))`);
     assert.deepEqual(halves.map((x) => x.text), ['Receipts', 'Invoices']);
     for (const x of halves) assert.ok(x.right <= width && x.h >= 48 && !x.cut, `switch "${x.text}" fits, 48px+ tall, not cut at ${width}px`);
+    // History's Print / Share PDF panel open.
+    await evaluate(`document.querySelector('.list-share-btn').click(); true`);
+    await page.waitFor(`!!document.querySelector('.list-share button:not([disabled])')`, 'History share panel');
+    await assertFits(width, 'History with the Print / Share panel open');
     await evaluate(`document.getElementById('date-all').click(); true`);
 
-    // Invoices list: one status chip row, every label whole.
+    // Invoices list: the same date chips in one row, then six status chips (3 + 3 on phones), every label whole.
     await visit('#/invoices');
-    const [irow] = await assertChipRows(width, 'Invoices', 1);
-    assert.deepEqual(irow.labels.map((l) => l.text), ['All', 'Unpaid', 'Overdue', 'Paid', 'Void']);
+    const [idates, irow] = await assertChipRows(width, 'Invoices', 2);
+    assert.deepEqual(idates.labels.map((l) => l.text), ['Today', 'Week', 'Month', 'All', 'Custom']);
+    assert.deepEqual(irow.labels.map((l) => l.text), ['All', 'Unpaid', 'Part paid', 'Paid', 'Overdue', 'Voided']);
+    const itops = await evaluate(`[...document.querySelectorAll('.chips')[1].querySelectorAll('label')].map((l) => Math.round(l.getBoundingClientRect().top))`);
+    assert.equal(new Set(itops).size, width >= 720 ? 1 : 2, 'invoice status chips: rows');
+    await evaluate(`document.getElementById('date-custom').click(); true`);
+    await assertFits(width, 'Invoices with custom range');
+    await evaluate(`document.querySelector('.list-share-btn').click(); true`);
+    await page.waitFor(`!!document.querySelector('.list-share button:not([disabled])')`, 'Invoices share panel');
+    await assertFits(width, 'Invoices with the Print / Share panel open');
+    await evaluate(`document.getElementById('date-all').click(); true`);
 
     // Customers: the long-named customer with an open invoice shows "Owes $X", inside the screen and 48px+ tall.
     await visit('#/customers');

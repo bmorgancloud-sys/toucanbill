@@ -334,7 +334,7 @@ test('History: Receipts / Invoices switch; the invoice list filters, searches an
   assert.equal(await evaluate('document.title'), 'Invoices · Toucan Bill');
   assert.equal(await evaluate(`document.querySelector('.bottom-nav a.active').dataset.route`), 'history');
   assert.deepEqual(await numbers(), ['INV-0005', 'INV-0002', 'INV-0001', 'INV-0004']);
-  assert.equal(await text('.list-summary'), '4 invoices · $540.00 owed ($100.00 overdue)');
+  assert.equal(await text('.list-summary'), '4 invoices · Invoiced $640.00 · Paid $100.00 · Balance $540.00 ($100.00 overdue) · 1 void, not counted');
   const rows = await evaluate(`[...document.querySelectorAll('#view .list-row')].map((a) => ({ text: a.textContent, cls: a.className }))`);
   assert.match(rows[2].text, /^INV-0001Part paidTest Customer A.*\$440\.00 owedof \$450\.00$/);
   assert.match(rows[3].text, /^INV-0004OverdueTest Company Ltd.*10 days overdue\$100\.00 owedof \$120\.00$/);
@@ -342,16 +342,18 @@ test('History: Receipts / Invoices switch; the invoice list filters, searches an
   assert.match(rows[1].cls, /is-void/);
   assert.match(rows[0].text, /^INV-0005Paid.*\$0\.00 owedof \$70\.00$/);
 
-  // The status chips: Unpaid includes part paid (not overdue), and each other filter.
-  for (const [id, expected] of [['unpaid', ['INV-0001']], ['overdue', ['INV-0004']], ['paid', ['INV-0005']], ['void', ['INV-0002']],
+  // The status chips: one per status (part paid on its own; overdue only under Overdue).
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.chips-3x2 label')].map((l) => l.textContent)`),
+    ['All', 'Unpaid', 'Part paid', 'Paid', 'Overdue', 'Voided']);
+  for (const [id, expected] of [['unpaid', []], ['partial', ['INV-0001']], ['overdue', ['INV-0004']], ['paid', ['INV-0005']], ['void', ['INV-0002']],
     ['all', ['INV-0005', 'INV-0002', 'INV-0001', 'INV-0004']]]) {
     await evaluate(`document.getElementById('istatus-${id}').click(); true`);
     await waitFor(`document.querySelectorAll('#view .list-row').length === ${expected.length}`, id);
     assert.deepEqual(await numbers(), expected, id);
   }
-  await evaluate(`document.getElementById('istatus-unpaid').click(); true`);
-  await waitFor(`document.querySelectorAll('#view .list-row').length === 1`, 'unpaid');
-  assert.equal(await text('.list-summary'), '1 invoice · $440.00 owed');
+  await evaluate(`document.getElementById('istatus-partial').click(); true`);
+  await waitFor(`document.querySelectorAll('#view .list-row').length === 1`, 'partly paid');
+  assert.equal(await text('.list-summary'), '1 invoice · Invoiced $450.00 · Paid $10.00 · Balance $440.00');
 
   // Search works as for receipts: name, number digits, amount.
   await evaluate(`document.getElementById('istatus-all').click(); true`);

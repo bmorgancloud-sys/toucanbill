@@ -289,15 +289,27 @@ test('parseAmount: blank is nothing, otherwise cents or a message for the field'
   assert.deepEqual(calc.parseAmount('1.234'), { cents: null, error: 'Enter an amount, e.g. 100.00' });
 });
 
-test('the Invoices list filters: Unpaid includes part paid, overdue ones only under Overdue; owedSummary', () => {
-  assert.deepEqual(calc.LIST_FILTERS.map((f) => f.label), ['All', 'Unpaid', 'Overdue', 'Paid', 'Void']);
+test('the Invoices list chips: one per status, overdue ones only under Overdue; listTotals; owedSummary', () => {
+  assert.deepEqual(calc.LIST_FILTERS.map((f) => f.label), ['All', 'Unpaid', 'Part paid', 'Paid', 'Overdue', 'Voided']);
   const unpaid = invoice({ id: 1, number: 'INV-0001', totalCents: 10000 });
   const partial = calc.addPayment(invoice({ id: 2, number: 'INV-0002', totalCents: 10000 }), pay(4000), NOW);
   const overdue = calc.addPayment(invoice({ id: 3, number: 'INV-0003', totalCents: 10000, date: at(1), due: '2026-11-20' }), pay(1000), NOW);
   const paid = calc.addPayment(invoice({ id: 4, number: 'INV-0004', totalCents: 10000 }), pay(10000), NOW);
-  const voided = { ...invoice({ id: 5, number: 'INV-0005', totalCents: 10000 }), voided: true };
-  assert.deepEqual([unpaid, partial, overdue, paid, voided].map((r) => calc.listStatus(r, NOW)), ['unpaid', 'unpaid', 'overdue', 'paid', 'void']);
-  assert.deepEqual(calc.owedSummary([unpaid, partial, overdue, paid, voided], NOW), { count: 5, owedCents: 10000 + 6000 + 9000, overdueCents: 9000 });
+  const voided = { ...calc.addPayment(invoice({ id: 5, number: 'INV-0005', totalCents: 10000 }), pay(2500), NOW), voided: true };
+  const all = [unpaid, partial, overdue, paid, voided];
+  // Every chip but All is a status() id, so filter.apply(statusOf: calc.status) puts each invoice under one chip.
+  assert.deepEqual(all.map((r) => calc.status(r, NOW)), ['unpaid', 'partial', 'overdue', 'paid', 'void']);
+  assert.deepEqual(calc.LIST_FILTERS.slice(1).map((f) => f.id).sort(), ['overdue', 'paid', 'partial', 'unpaid', 'void']);
+  // Void: counted in the list, its money left out of every total.
+  assert.deepEqual(calc.listTotals(all, NOW), {
+    count: 5, voided: 1, invoicedCents: 40000, paidCents: 4000 + 1000 + 10000, owedCents: 10000 + 6000 + 9000, overdueCents: 9000,
+  });
+  assert.deepEqual(calc.listTotals([], NOW), { count: 0, voided: 0, invoicedCents: 0, paidCents: 0, owedCents: 0, overdueCents: 0 });
+  // Due today is not overdue.
+  const dueToday = invoice({ id: 6, number: 'INV-0006', totalCents: 5000, date: at(1), due: '2026-11-28' });
+  assert.equal(calc.status(dueToday, NOW), 'unpaid');
+  assert.equal(calc.listTotals([dueToday], NOW).overdueCents, 0);
+  assert.deepEqual(calc.owedSummary(all, NOW), { count: 5, owedCents: 10000 + 6000 + 9000, overdueCents: 9000 });
   assert.deepEqual(calc.owedSummary([], NOW), { count: 0, owedCents: 0, overdueCents: 0 });
 });
 
