@@ -11,9 +11,9 @@ const harness = require('./harness.js');
 
 let page, evaluate, waitFor;
 const KEY = 'resibobz.lastReleaseShown';
-const RELEASE_ID = 'backdate-v1';
-const RELEASE_LINE = '📅 Forgot a sale? Now yu can back-date it!\nTap ya';
-const INVOICES_LINE = '🦜 Di toucan bring sumting new!\n🧾 Invoices are here! Tap ya';   // the last release's line, now in the rotation
+const RELEASE_ID = 'list-filters-v1';
+const RELEASE_LINE = '🔎 Find any invoice quick, print di list!\nTap ya';
+const PREVIOUS_LINE = '📅 Forgot a sale? Now yu can back-date it!\nTap ya';   // the last release's line (back-dating), now in the rotation
 
 const CAPTURE = `(() => {
   window.__problems = [];
@@ -55,9 +55,9 @@ test.after(async () => {
   if (page) await page.close();
 });
 
-test('the release constants: RELEASE_ID and seven lines, the first one the back-dating line, then the invoices line', async () => {
+test('the release constants: RELEASE_ID and seven lines, the first one the list-filters line, then the back-dating line', async () => {
   assert.deepEqual(await evaluate('[appRelease.id, appRelease.lines.length, appRelease.lines[0]]'), [RELEASE_ID, 7, RELEASE_LINE]);
-  assert.equal(await evaluate('appRelease.lines[1]'), INVOICES_LINE, 'the invoices line moves into the rotation');
+  assert.equal(await evaluate('appRelease.lines[1]'), PREVIOUS_LINE, 'the back-dating line moves into the rotation');
   assert.deepEqual(await evaluate('[...appUpdate.LINES]'), await evaluate('[...appRelease.lines]'));
 });
 
@@ -72,7 +72,7 @@ test('a brand-new install gets no what\'s-new toast; it only marks the release a
   assert.equal(await toastShown(), false);
 });
 
-test('after an update (saved receipts, release not seen): the back-dating line once, at the top, on two lines', async () => {
+test('after an update (saved receipts, release not seen): the release line once, at the top, on two lines', async () => {
   await evaluate(`localStorage.removeItem(${JSON.stringify(KEY)}); true`);
   await restart();
   await waitFor(`!!document.querySelector('.whats-new')`, 'what\'s new toast');
@@ -84,7 +84,7 @@ test('after an update (saved receipts, release not seen): the back-dating line o
   assert.equal(t.text, RELEASE_LINE, 'set as plain text');
   assert.equal(t.ws, 'pre-line');
   // The \n is a real break: the whole line takes as many lines as its two halves set on their own (the first half of
-  // the back-dating line is long enough to wrap once at 320px, so that is 3 lines here, never 2 run together).
+  // the release line is long enough to wrap once at 320px, so that is 3 lines here, never 2 run together).
   const halves = await evaluate(`(() => {
     const t = document.querySelector('.whats-new'), was = t.textContent;
     const count = (text) => { t.textContent = text; const r = document.createRange(); r.selectNodeContents(t);
@@ -121,7 +121,7 @@ async function openFromChip() {
 }
 const later = () => evaluate(`[...document.querySelectorAll('dialog.update-pop[open] button')].find((b) => b.textContent.trim() === 'Later').click(); true`);
 
-test('update popup: the first show of the release uses the back-dating line on two lines; later shows pick from the list', async () => {
+test('update popup: the first show of the release uses the release line on two lines; later shows pick from the list', async () => {
   await evaluate(`localStorage.setItem(${JSON.stringify(KEY)}, 'an-older-release'); true`);
   // The what's-new toast reads the same key; it is not under test here, so remove it if it shows.
   page.server.swVersion = 'release-e2e-1';
@@ -173,7 +173,7 @@ test('update popup: the first show of the release uses the back-dating line on t
   await later();
 });
 
-test('blocked localStorage: the popup always shows the back-dating line, and nothing breaks', async () => {
+test('blocked localStorage: the popup always shows the release line, and nothing breaks', async () => {
   await evaluate(`window.__getItem = Storage.prototype.getItem; Storage.prototype.getItem = function () { throw new Error('blocked'); }; true`);
   try {
     for (let i = 0; i < 3; i++) {

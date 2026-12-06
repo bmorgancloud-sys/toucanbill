@@ -180,8 +180,8 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
   shows `UPDATE_LINES[0]`, then a random line, never the same twice in a row. localStorage `resibobz.lastReleaseShown`
   holds the RELEASE_ID already shown (try/catch; blocked storage = always line 0; a `?update-preview` never marks it).
   A `\n` in a line is a real break: the headline has `white-space: pre-line`, set with `textContent` (never innerHTML),
-  1.125rem under 400px. Current release `backdate-v1` (toucanbill-v50): line 0 "📅 Forgot a sale? Now yu can back-date
-  it!\nTap ya" (3 lines at 320-390px: the first half wraps once); the old invoices line is line 1 in the rotation.
+  1.125rem under 400px. Current release `list-filters-v1` (toucanbill-v53): line 0 "🔎 Find any invoice quick, print di
+  list!\nTap ya"; the back-dating line is line 1 in the rotation (the older invoices line was dropped, so seven lines).
   Each release also updates the release ID/line in release-message.e2e.js, update.e2e.js (the list) and gst-toggle.e2e.js.
   **What's new toast** (`appUpdate.whatsNew()`, called by app.js on start): the popup comes from the OLD version, so
   the first start on a new RELEASE_ID shows `UPDATE_LINES[0]` once as `.whats-new` at the top (tap or 6 s closes it)
