@@ -1,14 +1,13 @@
 /*
  * views/history.js: saved receipts list (#/history) with search, date and status filters,
- * a count/total summary (voided receipts excluded from the total) and a backup reminder.
+ * a count/total summary (voided receipts excluded from the total), Print / Share PDF of the filtered list
+ * (detail.listShare) and a backup reminder. The search + date chips are ui.searchAndDates, shared with Invoices.
  * A Receipts / Invoices switch at the top leads to the invoice list (views/invoices.js, #/invoices); invoices
  * are not listed here. Matching logic lives in js/filter.js. Receipt detail is views/receipt.js (#/receipt/<id>).
  */
 (function () {
   'use strict';
   const { h, empty } = ui;
-
-  const DEBOUNCE_MS = 200;
 
   // Kept across visits, so coming back from a receipt shows the same results.
   const state = { query: '', preset: 'all', fromDay: '', toDay: '', status: 'all' };
@@ -49,7 +48,7 @@
   async function render({ el, params }) {
     if (params.length) { ui.replaceRoute('#/receipt/' + encodeURIComponent(params[0])); return; } // old links
 
-    const [records, lastBackupAt] = await Promise.all([db.getAll('receipts'), db.getSetting('lastBackupAt')]);
+    const [records, lastBackupAt, business] = await Promise.all([db.getAll('receipts'), db.getSetting('lastBackupAt'), db.getSetting('business')]);
     const all = records.filter((r) => !calc.isInvoice(r));   // invoices have their own list
     el.append(listSwitch('receipts'));
     if (!all.length) {
@@ -61,22 +60,7 @@
     if (banner) el.append(banner);
 
     // ---- Controls ----
-    const search = h('input', {
-      type: 'search', value: state.query, placeholder: 'Number, name, phone or amount',
-      'aria-label': 'Search receipts', autocomplete: 'off', enterkeyhint: 'search',
-    });
-    const preset = ui.chipGroup({
-      name: 'date', legend: 'Date range', options: filter.PRESETS, value: state.preset,
-      onChange: (id) => {
-        state.preset = id;
-        custom.hidden = id !== 'custom';
-        update();
-      },
-    });
-    const fromDay = h('input', { type: 'date', value: state.fromDay });
-    const toDay = h('input', { type: 'date', value: state.toDay });
-    const custom = h('div', { class: 'date-range', hidden: state.preset !== 'custom' },
-      ui.field('From', fromDay), ui.field('To', toDay));
+    const searchDates = ui.searchAndDates({ state, label: 'Search receipts', onChange: () => update() });
     const statusGroup = h('fieldset', { class: 'segmented' },
       h('legend', { class: 'visually-hidden' }, 'Status'),
       filter.STATUSES.map((s) => [
@@ -89,28 +73,40 @@
 
     const summary = h('p', { class: 'list-summary', role: 'status', 'aria-live': 'polite' });
     const list = h('ul', { class: 'list' });
+    let shown = [];
+    const share = detail.listShare(() => shareSpec(shown, business));
+    const shareRow = h('div', { class: 'list-share-row' }, share.nodes);
 
     function update() {
-      const shown = filter.apply(all, { ...state, now: new Date() });
+      shown = filter.apply(all, { ...state, now: new Date() });
       summary.textContent = shown.length ? summaryText(filter.summarize(shown)) : '';
+      share.close();
+      shareRow.hidden = !shown.length;
       list.replaceChildren(...(shown.length ? shown.map(row) : [h('li', null, empty('No receipts found'))]));
     }
 
-    let timer;
-    search.addEventListener('input', () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { state.query = search.value; update(); }, DEBOUNCE_MS);
-    });
-    search.addEventListener('search', () => { clearTimeout(timer); state.query = search.value; update(); }); // clear (x) / Enter
-    fromDay.addEventListener('change', () => { state.fromDay = fromDay.value; update(); });
-    toDay.addEventListener('change', () => { state.toDay = toDay.value; update(); });
-
     el.append(
       h('a', { class: 'btn btn-secondary btn-block summary-link', href: '#/summary' }, 'Daily summary'),
-      h('div', { class: 'filters' }, search, preset, custom, statusGroup),
+      h('div', { class: 'filters' }, searchDates, statusGroup),
       summary,
+      shareRow,
       list);
     update();
+  }
+
+  /** What "Print / Share PDF" prints and sends for the listed receipts (voided ones listed, not counted). */
+  function shareSpec(shown, business) {
+    const now = new Date();
+    const s = filter.summarize(shown);
+    const filters = filter.describe({ ...state, now }, filter.STATUSES);
+    const totals = [['Receipts', String(s.count)], ['Total', money.formatCents(s.totalCents)]];
+    if (s.voided) totals.push(['Void (not counted)', String(s.voided)]);
+    return {
+      title: 'Receipts',
+      fileName: 'receipts-' + filter.dayString(now) + '.pdf',
+      waText: detail.listText(business, 'Receipts', filters, totals),
+      spec: { kind: 'receipts', records: shown, filters, totals, now },
+    };
   }
 
   (window.Views = window.Views || {}).history = { render, listSwitch };

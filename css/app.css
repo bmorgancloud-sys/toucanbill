@@ -434,6 +434,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); out
 .date-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .date-range .field { margin-bottom: 0; }
 .list-summary { margin: 0 0 10px; font-size: 0.875rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.list-share-row, .list-share { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); margin-bottom: 12px; }
+.list-share { margin-bottom: 0; }
+.list-share-row > *, .list-share > * { min-width: 0; }
 .list-title .badge { margin-left: 8px; vertical-align: 1px; }
 .badge-void { background: var(--accent-red); color: var(--badge-ink); letter-spacing: 0.04em; }
 .is-void .list-amount, .is-void .total-value { text-decoration: line-through; color: var(--muted); }

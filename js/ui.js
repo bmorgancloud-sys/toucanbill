@@ -145,6 +145,40 @@
     return row;
   }
 
+  /**
+   * The list search box and date-range chips (Today / Week / Month / All / Custom; Custom shows From/To), shared by
+   * History's Receipts and Invoices lists. Reads and writes state.query / preset / fromDay / toDay and calls
+   * onChange() after each change; typing waits 200 ms after the last key. Returns the nodes to append, in order.
+   */
+  function searchAndDates({ state, label, onChange }) {
+    const search = h('input', {
+      type: 'search', value: state.query, placeholder: 'Number, name, phone or amount',
+      'aria-label': label, autocomplete: 'off', enterkeyhint: 'search',
+    });
+    const fromDay = h('input', { type: 'date', value: state.fromDay });
+    const toDay = h('input', { type: 'date', value: state.toDay });
+    const custom = h('div', { class: 'date-range', hidden: state.preset !== 'custom' },
+      field('From', fromDay), field('To', toDay));
+    const preset = chipGroup({
+      name: 'date', legend: 'Date range', options: filter.PRESETS, value: state.preset,
+      onChange: (id) => {
+        state.preset = id;
+        custom.hidden = id !== 'custom';
+        onChange();
+      },
+    });
+
+    let timer;
+    search.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { state.query = search.value; onChange(); }, 200);
+    });
+    search.addEventListener('search', () => { clearTimeout(timer); state.query = search.value; onChange(); }); // clear (x) / Enter
+    fromDay.addEventListener('change', () => { state.fromDay = fromDay.value; onChange(); });
+    toDay.addEventListener('change', () => { state.toDay = toDay.value; onChange(); });
+    return [search, preset, custom];
+  }
+
   /** Case-insensitive name sort. */
   function byName(a, b) {
     return (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
@@ -160,5 +194,5 @@
     return h('div', { class: 'placeholder' }, text);
   }
 
-  window.ui = { h, field, setError, checkbox, toast, confirm, ask, download, chipGroup, byName, replaceRoute, empty };
+  window.ui = { h, field, setError, checkbox, toast, confirm, ask, download, chipGroup, searchAndDates, byName, replaceRoute, empty };
 })();

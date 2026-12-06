@@ -88,3 +88,28 @@ test('backup reminder: none without receipts; shown if never or over 7 days', ()
   assert.equal(filter.needsBackup(new Date(2026, 10, 14, 10).toISOString(), 3, NOW), false); // 6 days
   assert.equal(filter.needsBackup(new Date(2026, 10, 12, 9).toISOString(), 3, NOW), true);   // 8 days
 });
+
+test('rangeText: the date filter in words, for a printed or shared list (weeks start Monday)', () => {
+  assert.equal(filter.rangeText('all', NOW), 'All dates');
+  assert.equal(filter.rangeText('today', NOW), 'Today, 20 Nov 2026');
+  assert.equal(filter.rangeText('week', NOW), 'This week, 16 Nov 2026 to 22 Nov 2026');
+  assert.equal(filter.rangeText('month', NOW), 'This month, November 2026');
+  assert.equal(filter.rangeText('custom', NOW, '2026-11-01', '2026-11-19'), '01 Nov 2026 to 19 Nov 2026');
+  assert.equal(filter.rangeText('custom', NOW, '2026-11-01', ''), 'From 01 Nov 2026');
+  assert.equal(filter.rangeText('custom', NOW, '', '2026-11-19'), 'Up to 19 Nov 2026');
+  assert.equal(filter.rangeText('custom', NOW, '', ''), 'All dates');
+});
+
+test('describe: Dates, Status (when the list has status chips) and Search (only when typed)', () => {
+  assert.deepEqual(filter.describe({ preset: 'all', now: NOW }), [['Dates', 'All dates']]);
+  assert.deepEqual(filter.describe({ preset: 'today', status: 'voided', query: '  kim ', now: NOW }, filter.STATUSES),
+    [['Dates', 'Today, 20 Nov 2026'], ['Status', 'Voided'], ['Search', '"kim"']]);
+  assert.deepEqual(filter.describe({ now: NOW }, filter.STATUSES), [['Dates', 'All dates'], ['Status', 'All']]);
+});
+
+test('a back-dated record is filtered by its sale date, not when it was entered', () => {
+  const late = { id: 99, number: 'INV-0099', date: new Date(2026, 10, 2, 12).toISOString(), createdAt: NOW.toISOString(),
+    customer: { name: 'Back Dated', phone: '' }, totalCents: 1000, gstCents: 0 };
+  assert.deepEqual(ids(filter.apply([late], { preset: 'today', now: NOW })), []);
+  assert.deepEqual(ids(filter.apply([late], { preset: 'custom', fromDay: '2026-11-02', toDay: '2026-11-02', now: NOW })), [99]);
+});

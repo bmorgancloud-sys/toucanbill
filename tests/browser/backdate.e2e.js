@@ -305,7 +305,9 @@ test('History, detail, Daily summary, numbering and PDF: a back-dated receipt la
   const detail = await evaluate(`({ head: document.querySelector('.summary-head span').textContent,
     entered: (document.querySelector('.detail-entered') || {}).textContent || '' })`);
   assert.equal(detail.head, await evaluate(`receipt.formatDate(${JSON.stringify(rec.date)})`));
-  assert.match(detail.entered, new RegExp('^Entered ' + today + ' \\d{4}, \\d{1,2}:\\d{2} [ap]m$'));
+  // The long form is receipt.formatDateTime: a two-digit day ("06 Dec 2026"), unlike the short row form ("6 Dec").
+  const enteredDay = await evaluate(`new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })`);
+  assert.match(detail.entered, new RegExp('^Entered ' + enteredDay + ' \\d{4}, \\d{1,2}:\\d{2} [ap]m$'));
 
   // History: in sale-date order, so it sits among that day's sales; the row has "Entered <today>"; the old one has none.
   await evaluate(`location.hash = '#/history'; true`);

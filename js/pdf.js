@@ -1,7 +1,8 @@
 /*
  * pdf.js: Letter/A4 receipt, invoice and quote PDF using jsPDF + jspdf-autotable from /lib (lazy-loaded, offline).
  * Exposes global `pdf` with documentBlob(doc) -> Promise<Blob> (receiptBlob/quoteBlob are aliases), paymentBlob
- * (one payment's "Payment received" page), summaryBlob (Daily Summary), gstSummaryBlob (Stats: monthly GST summary)
+ * (one payment's "Payment received" page), summaryBlob (Daily Summary), gstSummaryBlob (Stats: monthly GST summary),
+ * listBlob (History: the filtered Receipts or Invoices list)
  * and PAGE_SIZES.
  * Quotes (doc.type === 'quote') are titled QUOTATION, show Valid until and Notes / terms, and no payment method.
  * Invoices (doc.kind === 'invoice', js/calc.js) are titled INVOICE: due date, amount paid, a large Balance due,
@@ -644,6 +645,84 @@
   }
 
   /**
+   * A filtered History list (Receipts or Invoices) as printed: the filters, the totals, then one row per record.
+   * spec = { kind: 'receipts' | 'invoices', records, filters: [[label, value]], totals: [[label, value]], now }.
+   * Void records are listed (marked VOID) but left out of the table totals, as on screen.
+   */
+  function buildList(spec, b, logo, pageSize, gst = true) {
+    const fmt = money.formatCents;
+    b = b || {};
+    const now = spec.now || new Date();
+    const invoices = spec.kind === 'invoices';
+    const name = invoices ? 'Invoice list' : 'Receipt list';
+    const { doc, pageW, pageH } = newDoc(pageSize, { title: name, subject: b.name || name });
+    const R = pageW - M;
+
+    let y = drawHeader(doc, {
+      b, logo, pageW, gst, title: invoices ? 'INVOICES' : 'RECEIPTS',
+      meta: [['Listed', String(spec.records.length)], ['Printed', receipt.formatDateTime(now.toISOString())]],
+    }) + 6;
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.3);
+    doc.line(M, y, R, y);
+    y += 6;
+
+    y = sectionTitle(doc, 'Filters', y, pageH);
+    y = gridTable(doc, y, null, spec.filters, { width: 130, rightFrom: 99, columnStyles: { 0: { cellWidth: 30, fontStyle: 'bold' } } }) + 6;
+    y = sectionTitle(doc, 'Totals', y, pageH);
+    y = gridTable(doc, y, null, spec.totals, { width: 110, columnStyles: { 1: { cellWidth: 40 } } }) + 6;
+
+    const live = spec.records.filter((r) => !r.voided);
+    const sum = (f) => live.reduce((n, r) => n + f(r), 0);
+    const customer = (r) => (r.customer && r.customer.name) || (invoices ? '' : 'Walk-in');
+    y = sectionTitle(doc, invoices ? 'Invoices' : 'Receipts', y, pageH);
+    if (invoices) {
+      gridTable(doc, y, ['Number', 'Date', 'Due', 'Customer', 'Status', 'Total', 'Paid', 'Balance'],
+        spec.records.map((r) => [r.number, receipt.formatDate(r.date), receipt.formatDay(r.dueDate), customer(r),
+          calc.statusLabel(calc.status(r, now)), fmt(r.totalCents), r.voided ? '-' : fmt(calc.amountPaid(r)), r.voided ? '-' : fmt(calc.balance(r))]),
+        {
+          foot: ['Total', '', '', '', '', fmt(sum((r) => r.totalCents)), fmt(sum(calc.amountPaid)), fmt(sum(calc.balance))],
+          rightFrom: 5,
+          columnStyles: { 0: { cellWidth: 22 }, 1: { cellWidth: 21 }, 2: { cellWidth: 21 }, 4: { cellWidth: 18 },
+            5: { cellWidth: 22 }, 6: { cellWidth: 22 }, 7: { cellWidth: 22 } },
+        });
+    } else {
+      gridTable(doc, y, ['Number', 'Date', 'Customer', 'Payment', 'Total'],
+        spec.records.map((r) => [r.number, receipt.formatDate(r.date), customer(r),
+          r.voided ? 'VOID' : receipt.paymentLabel(r.paymentMethod), fmt(r.totalCents)]),
+        {
+          foot: ['Total', '', '', '', fmt(sum((r) => r.totalCents))],
+          rightFrom: 4,
+          columnStyles: { 0: { cellWidth: 26 }, 1: { cellWidth: 26 }, 3: { cellWidth: 24 }, 4: { cellWidth: 28 } },
+        });
+    }
+
+    const voided = spec.records.length - live.length;
+    if (voided) {
+      y = doc.lastAutoTable.finalY + 6;
+      if (y + 8 > pageH - FOOTER_SPACE) { doc.addPage(); y = M; }
+      setFont(doc, 9, 'normal', MUTED);
+      const word = (invoices ? ' void invoice' : ' void receipt') + (voided === 1 ? '' : 's');
+      doc.text(voided + word + ' listed, not counted in the totals.', M, y, { baseline: 'top' });
+    }
+
+    const pages = doc.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+      doc.setPage(p);
+      setFont(doc, 8, 'normal', MUTED);
+      doc.text(name + ' · ' + spec.filters[0][1], M, pageH - 8);
+      if (pages > 1) doc.text('Page ' + p + ' of ' + pages, R, pageH - 8, { align: 'right' });
+    }
+    return doc;
+  }
+
+  /** A filtered History list as a PDF Blob, with the current business details, logo and page size. */
+  async function listBlob(spec) {
+    const [, settings] = await Promise.all([ensureLibs(), db.getSettings()]);
+    return buildList(spec, settings.business, settings.logo, settings.pageSize, db.gstOn(settings)).output('blob');
+  }
+
+  /**
    * Build the PDF of a receipt, invoice or quote (r.type === 'quote': titled QUOTATION) and return it as a Blob.
    * Uses the current logo, page size and payment instructions from Settings (none is snapshotted on the document).
    */
@@ -653,5 +732,5 @@
     return build(r, logo, pageSize, { paymentInstructions }).output('blob');
   }
 
-  window.pdf = { summaryShowsGst, ensureLibs, documentBlob, paymentBlob, buildPayment, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
+  window.pdf = { summaryShowsGst, ensureLibs, documentBlob, paymentBlob, buildPayment, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, listBlob, buildList, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
 })();
