@@ -123,6 +123,7 @@ js/receipt.js       Receipt and invoice record builders, WhatsApp summary/link, 
 js/calc.js          Invoice and payment rules: paid, balance, status, overdue, payment checks, refs, edits, who owes (pure)
 js/quote.js         Quote record builder, computed status, default valid-until (pure, unit-tested)
 js/filter.js        History/Quotes search/date/status filters (statusOf option), count + total, backup reminder (pure, unit-tested)
+js/statement.js     Customer statement maths: period, matching, opening/lines/closing, overdue, aging, file name, WhatsApp text (pure)
 js/summary.js       Daily Summary maths: day bounds, totals, by payment method, by GST rate (pure, unit-tested)
 js/stats.js         Stats tab maths: getRange/previousRange/inRange, labels, money helpers (pure; tests/stats.cases.js)
 js/stats-ui.js      Stats tab pieces: empty state, remembered range picker, card
@@ -162,7 +163,7 @@ tools/server.js     Dev static server (Node built-ins, port 3000). Not loaded by
 ```
 
 Keep files small and single-purpose. Add new files under `js/` instead of growing `app.js`.
-Script load order in `index.html` matters: money, receipt, filter, calc, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, logo, views, update, then app.
+Script load order in `index.html` matters: money, receipt, filter, calc, summary, statement, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, logo, views, update, then app.
 
 ## Updates
 
@@ -407,6 +408,21 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   Payment instructions** (`paymentInstructions`, up to 600 characters) goes on invoice PDFs and WhatsApp reminders. It
   is an optional setting (`db.OPTIONAL_SETTINGS`): `ensureDefaults` never writes it (an update writes nothing), and
   `replaceAll` carries it through an import when the file has it. `tests/browser/invoice-ui.e2e.js` covers Step 5 too.
+
+## Customer statements (branch feature/statements, toucanbill-v54+)
+
+- **Phase 1 (payments):** payments stay inside the invoice record (`payments[]`, no DB change). New invoice payment
+  methods, Delete on each payment (`calc.removePayment` / `db.removePayment`), backup format 5. See Invoices.
+- **Phase 2 (statement screen):** `#/statement/<customerId>` (`js/views/statement.js`, nav Customers), from the
+  **Statement** button on a saved customer's page. Range chips This month (1st to today, default) / Last month /
+  Custom (From/To), "Include receipts" (off). Maths in `js/statement.js` (pure, `tests/statement.test.js`):
+  `recordsFor` matches like "Owes $X" (phone first, then name; a name-only invoice joins the phone group that used
+  the name; records have no customer link). `build`: opening = invoices before `from` minus payments before
+  `from`; lines (invoice = charge, payment = credit incl. down payments, receipts as charge + "Paid at sale")
+  with a running balance; closing; overdue and aging (Current / 1–30 / 31–60 / 60+) **as of the period end**, from
+  each invoice's balance then (payments dated up to `to`); aging adds up to the closing balance. Void invoices and
+  quotes never count. Amounts show as `$` with "All amounts in BZ$"; no GST column. `empty` (no lines, nothing
+  owed) shows "All clear!". Test: `tests/browser/statement.e2e.js` (demo data: Test Company Ltd).
 
 ## First-run welcome (branch feature/welcome, toucanbill-v51)
 

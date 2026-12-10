@@ -892,3 +892,17 @@ body.onboarding .app-main { padding-bottom: calc(16px + env(safe-area-inset-bott
 }
 .btn-link:disabled { opacity: 0.5; cursor: default; }
 .btn-link:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+
+/* Customer statement (#/statement/<id>, views/statement.js) */
+.statement-head h2 { margin-bottom: 4px; }
+.statement-balances .totals tr.is-overdue th, .statement-balances .totals tr.is-overdue td { color: var(--danger); }
+.aging { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+@media (min-width: 440px) { .aging { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.aging-cell { display: flex; flex-direction: column; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.aging-cell.is-overdue { border-color: var(--danger); }
+.aging-label { font-size: 0.8125rem; color: var(--muted); }
+.aging-cell.is-overdue .aging-label { color: var(--danger); }
+.aging-amount { font-weight: 600; overflow-wrap: anywhere; }
+.statement-currency { margin: 10px 0 0; }
+.statement-line .list-title-text { white-space: normal; }
+.list-amount.is-credit { color: var(--zero); }

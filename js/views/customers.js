@@ -4,7 +4,8 @@
  * Customer: { id, name, phone, email, address, tin, createdAt, updatedAt }
  * Receipts copy customer details, so editing or deleting a customer never changes past receipts.
  * A customer with open invoices shows "Owes $X" under their row (matched like Stats > Payments due: phone first,
- * then name); tapping it opens their invoices (History > Invoices, filtered).
+ * then name); tapping it opens their invoices (History > Invoices, filtered). An existing customer's page has a
+ * Statement button (#/statement/<id>, views/statement.js).
  */
 (function () {
   'use strict';
@@ -136,6 +137,7 @@
         field('Address', address),
         gstOn ? field('TIN', tin, { hint: 'Optional. For business customers who need it on their invoice.' }) : null),
       isNew ? null : h('div', { class: 'form-actions' },
+        h('a', { class: 'btn btn-secondary btn-block', href: '#/statement/' + id }, 'Statement'),
         h('button', { type: 'button', class: 'btn btn-danger-outline btn-block', onclick: onDelete }, 'Delete customer')),
       h('div', { class: 'sticky-bar sticky-bar-buttons' },
         h('button', { type: 'button', class: 'btn btn-secondary', onclick: () => replaceRoute('#/customers') }, 'Cancel'),

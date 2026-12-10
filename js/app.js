@@ -41,6 +41,7 @@
     invoices:  { title: 'Invoices', nav: 'history' }, // the Invoices side of History
     quote:     { title: 'Quote', nav: 'quotes' },   // #/quote/<id>, #/quote/new, #/quote/<id>/edit
     summary:   { title: 'Daily summary', nav: 'history' }, // #/summary[/YYYY-MM-DD]
+    statement: { title: 'Statement', nav: 'customers' },   // #/statement/<customerId> (views/statement.js)
     welcome:   { title: 'Welcome' },                 // first run only (views/welcome.js); no tab, no bottom nav
   };
   const DEFAULT_TAB = 'new';
