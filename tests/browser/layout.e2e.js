@@ -173,6 +173,7 @@ for (const width of WIDTHS) {
       ['#/customers', 'Customers'],
       ['#/customers/' + ids.customer, 'Customer edit'],
       ['#/statement/' + ids.customer, 'Statement (long names, huge amounts)'],
+      ['#/statements', 'Statements list (long names)'],
       ['#/settings', 'Settings'],
       ['#/quotes', 'Quotes list'],
       ['#/quote/' + ids.quote, 'Quote detail (expired)'],

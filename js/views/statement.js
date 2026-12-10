@@ -124,6 +124,12 @@
     }
 
     show();
+    // From Statements > Send: drop "/send" (a reload shouldn't repeat it) and bring Share PDF into view.
+    if (params[1] === 'send') {
+      history.replaceState(null, '', '#/statement/' + customer.id);
+      const share = el.querySelector('.statement-share');
+      if (share) share.scrollIntoView({ block: 'center' });
+    }
   }
 
   (window.Views = window.Views || {}).statement = { render };

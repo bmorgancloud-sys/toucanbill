@@ -181,8 +181,8 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
   shows `UPDATE_LINES[0]`, then a random line, never the same twice in a row. localStorage `resibobz.lastReleaseShown`
   holds the RELEASE_ID already shown (try/catch; blocked storage = always line 0; a `?update-preview` never marks it).
   A `\n` in a line is a real break: the headline has `white-space: pre-line`, set with `textContent` (never innerHTML),
-  1.125rem under 400px. Current release `list-filters-v1` (toucanbill-v53): line 0 "🔎 Find any invoice quick, print di
-  list!\nTap ya"; the back-dating line is line 1 in the rotation (the older invoices line was dropped, so seven lines).
+  1.125rem under 400px. Current release `statements-v1` (toucanbill-v58): line 0 "📒 Sen yu customa dehn statement,
+  easy!\nTap ya"; the list-filters line is line 1 in the rotation (the back-dating line was dropped, so seven lines).
   Each release also updates the release ID/line in release-message.e2e.js, update.e2e.js (the list) and gst-toggle.e2e.js.
   **What's new toast** (`appUpdate.whatsNew()`, called by app.js on start): the popup comes from the OLD version, so
   the first start on a new RELEASE_ID shows `UPDATE_LINES[0]` once as `.whats-new` at the top (tap or 6 s closes it)
@@ -429,6 +429,13 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   `statement.fileName(s)` = `Statement-<Name>-<YYYY-MM of the period end>.pdf`. Shared with `detail.sharePanel`
   (rebuilt on every change); WhatsApp text `statement.text` goes to the customer's phone, or with no phone WhatsApp
   asks who to send to. The PDF's en dash is one WinAnsi byte, so PDF text tests match "30 days)".
+- **Phase 4 (Statements list):** `#/statements` (`js/views/statements.js`, nav Customers), from a "Statements · N
+  customers owe $X" button at the top of Customers (only when someone owes). Rows = `calc.customerBalances` (most
+  overdue first): name, balance, "Oldest N days overdue" or "Not yet due · next due …", open invoices. **Send** opens
+  `#/statement/<id>/send` (This month, scrolled to Share PDF; `/send` is dropped from the address). A balance with no
+  saved customer (matched by `calc.balanceFor`) shows **Add to customers** instead: saves the name and phone from
+  the invoices, then opens the statement.
+- **Release:** `statements-v1`, toucanbill-v58.
 
 ## First-run welcome (branch feature/welcome, toucanbill-v51)
 

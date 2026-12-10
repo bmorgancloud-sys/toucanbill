@@ -188,6 +188,51 @@ test('a customer with no phone: the statement still shares (WhatsApp asks who to
   assert.deepEqual(await problems(), []);
 });
 
+test('Statements list: everyone who owes, most overdue first, oldest overdue days; Send opens the statement', async () => {
+  await go('#/customers', `!!document.querySelector('.statements-link')`);
+  assert.match(await text('.statements-link'), /^Statements · \d+ customers owe \$[\d,]+\.\d\d$/);
+  await evaluate(`document.querySelector('.statements-link').click(); true`);
+  await waitFor(`location.hash === '#/statements' && !!document.querySelector('.statements-row')`, 'statements list');
+  assert.equal(await evaluate(`document.querySelector('.bottom-nav a.active').dataset.route`), 'customers');
+  const rows = await evaluate(`[...document.querySelectorAll('.statements-row')].map((li) => ({
+    name: li.querySelector('.list-title-text').textContent, late: li.querySelector('.statements-late').textContent,
+    owed: li.querySelector('.list-amount').textContent, send: (li.querySelector('.statements-send') || {}).getAttribute ? li.querySelector('.statements-send').getAttribute('href') : null,
+    add: !!li.querySelector('.statements-add') }))`);
+  // The same groups and order as calc.customerBalances (Stats > Payments due).
+  const expected = await evaluate(`(async () => calc.customerBalances(await db.getAll('receipts'), new Date(), { customers: await db.getAll('customers') })
+    .map((g) => ({ name: g.name, days: g.daysOverdue, owed: money.formatCents(g.owedCents) })))()`);
+  assert.deepEqual(rows.map((r) => [r.name, r.owed]), expected.map((g) => [g.name, g.owed]));
+  for (let i = 1; i < expected.length; i++) assert.ok(expected[i - 1].days >= expected[i].days, 'most overdue first');
+  assert.match(rows[0].late, /^Oldest \d+ days? overdue$/);
+  assert.ok(rows.some((r) => /^Not yet due · next due \d\d \w{3} \d{4}$/.test(r.late)), 'a balance not yet due says when');
+  const co = rows.find((r) => r.name === 'Test Company Ltd');
+  assert.equal(co.send, '#/statement/' + company.id + '/send');
+  assert.ok(rows.every((r) => r.send || r.add));
+  // Send: the statement, with "/send" dropped from the address and the share buttons ready.
+  await evaluate(`document.querySelector('.statements-send[href="#/statement/${company.id}/send"]').click(); true`);
+  await waitFor(`location.hash === '#/statement/${company.id}' && !!document.querySelector('.statement-share .btn')`, 'statement from Send');
+  assert.match(await text('.statement-head'), /Test Company Ltd/);
+  assert.deepEqual(await problems(), []);
+});
+
+test('a balance on invoices with no saved customer: "Add to customers" saves them and opens the statement', async () => {
+  await evaluate(`(async () => {
+    const s = await db.getSettings();
+    await db.saveNewDocument('receipt', receipt.buildInvoice({ customer: { name: 'Test Walk-in Credit', phone: '+501 000-0099' },
+      lines: [{ description: 'Test Product B', qtyMilli: 1000, unitCents: 7700, zeroRated: true }],
+      dueDate: calc.defaultDueDate(new Date()), notes: '', downPayment: null }, s));
+    return true; })()`);
+  await go('#/statements', `!!document.querySelector('.statements-add')`);
+  const before = await evaluate(`db.getAll('customers').then((a) => a.length)`);
+  await evaluate(`[...document.querySelectorAll('.statements-row')].find((li) => /Test Walk-in Credit/.test(li.innerText)).querySelector('.statements-add').click(); true`);
+  await waitFor(`/^#\\/statement\\/\\d+$/.test(location.hash) && !!document.querySelector('.statement-balances')`, 'new statement');
+  const saved = await evaluate(`db.getAll('customers').then((a) => a.find((c) => c.name === 'Test Walk-in Credit'))`);
+  assert.equal(saved.phone, '+501 000-0099');
+  assert.equal(await evaluate(`db.getAll('customers').then((a) => a.length)`), before + 1);
+  assert.match(await text('.statement-balances tr.grand'), /\$77\.00/);
+  assert.deepEqual(await problems(), []);
+});
+
 test('a missing customer says so', async () => {
   await go('#/statement/99999', `/no longer exists/.test(document.getElementById('view').innerText)`);
 });

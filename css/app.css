@@ -906,3 +906,9 @@ body.onboarding .app-main { padding-bottom: calc(16px + env(safe-area-inset-bott
 .statement-currency { margin: 10px 0 0; }
 .statement-line .list-title-text { white-space: normal; }
 .list-amount.is-credit { color: var(--zero); }
+
+/* Statements list (#/statements, views/statements.js) */
+.statements-link { margin-bottom: 12px; }
+.statements-row.is-overdue .statements-late { color: var(--danger); font-weight: 600; }
+.statements-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; max-width: 55%; }
+.statements-end .btn { min-height: var(--tap); }

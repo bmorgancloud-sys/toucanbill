@@ -51,7 +51,10 @@
       }
     }
 
+    const owed = groups.reduce((n, g) => n + g.owedCents, 0);
     el.append(
+      groups.length ? h('a', { class: 'btn btn-secondary btn-block statements-link', href: '#/statements' },
+        'Statements · ' + plural(groups.length, 'customer') + ' owe ' + money.formatCents(owed)) : null,
       customers.length ? search : null,
       list,
       h('a', { class: 'fab', href: '#/customers/new', 'aria-label': 'Add customer' }, '+'));
