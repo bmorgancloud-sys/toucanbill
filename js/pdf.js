@@ -1,7 +1,7 @@
 /*
  * pdf.js: Letter/A4 receipt, invoice and quote PDF using jsPDF + jspdf-autotable from /lib (lazy-loaded, offline).
  * Exposes global `pdf` with documentBlob(doc) -> Promise<Blob> (receiptBlob/quoteBlob are aliases), paymentBlob
- * (one payment's "Payment received" page), summaryBlob (Daily Summary), gstSummaryBlob (Stats: monthly GST summary),
+ * (one payment's "Payment received" page), statementBlob (customer statement), summaryBlob (Daily Summary), gstSummaryBlob (Stats: monthly GST summary),
  * listBlob (History: the filtered Receipts or Invoices list)
  * and PAGE_SIZES.
  * Quotes (doc.type === 'quote') are titled QUOTATION, show Valid until and Notes / terms, and no payment method.
@@ -723,6 +723,99 @@
   }
 
   /**
+   * Customer statement PDF. s = statement.build(...); b = current business settings. Same header as invoices (no GST
+   * TIN: a statement has no GST), STATEMENT title with the generated date and period, the customer, the balances,
+   * the aging line, then every line with a running balance. Amounts as $, "All amounts in BZ$". No GST column.
+   */
+  function buildStatement(s, b, logo, pageSize, now = new Date()) {
+    const fmt = money.formatCents;
+    b = b || {};
+    const { doc, pageW, pageH } = newDoc(pageSize, { title: 'Statement ' + s.customer.name, subject: b.name || 'Statement' });
+    const R = pageW - M;
+
+    let y = drawHeader(doc, {
+      b, logo, pageW, gst: false, title: 'STATEMENT',
+      meta: [['Generated', receipt.formatDay(filter.dayString(now))], ['From', receipt.formatDay(s.from)], ['To', receipt.formatDay(s.to)]],
+    }) + 6;
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.3);
+    doc.line(M, y, R, y);
+    y += 6;
+
+    setFont(doc, 8, 'bold', MUTED);
+    doc.text('STATEMENT FOR', M, y, { baseline: 'top' });
+    y += 4.5;
+    setFont(doc, 11, 'bold');
+    y = textBlock(doc, s.customer.name || 'Customer', M, y, { maxWidth: 110 });
+    setFont(doc, 9, 'normal', MUTED);
+    if (s.customer.phone) y = textBlock(doc, s.customer.phone, M, y, { maxWidth: 110 });
+    y += 5;
+
+    y = sectionTitle(doc, 'Summary', y, pageH);
+    const rows = [
+      ['Opening balance (' + receipt.formatDay(s.from) + ')', fmt(s.openingCents)],
+      [s.includeReceipts ? 'Charges' : 'Invoices', fmt(s.chargesCents)],
+      ['Payments', fmt(s.creditsCents)],
+      ['Closing balance (' + receipt.formatDay(s.to) + ')', fmt(s.closingCents)],
+      ['Overdue on ' + receipt.formatDay(s.to), fmt(s.overdueCents)],
+    ];
+    y = gridTable(doc, y, null, rows, { width: 110, columnStyles: { 1: { cellWidth: 36 } } });
+    // The closing balance row stands out like an invoice's Balance due.
+    y += 4;
+    if (s.closingCents > 0) {
+      y = sectionTitle(doc, 'Aging (as of ' + receipt.formatDay(s.to) + ')', y, pageH);
+      y = gridTable(doc, y, statement.AGING.map((a) => a.label), [statement.AGING.map((a) => fmt(s.aging[a.key]))],
+        { width: 140, rightFrom: 0 }) + 4;
+    }
+
+    y = sectionTitle(doc, 'Activity', y + 2, pageH);
+    window.autoTable(doc, {
+      startY: y,
+      margin: { left: M, right: M, bottom: FOOTER_SPACE },
+      head: [['Date', 'Details', 'Charge', 'Payment', 'Balance']],
+      body: [
+        ['', 'Opening balance', '', '', fmt(s.openingCents)],
+        ...s.lines.map((l) => [receipt.formatDay(l.day), l.text, l.chargeCents ? fmt(l.chargeCents) : '',
+          l.creditCents ? fmt(l.creditCents) : '', fmt(l.balanceCents)]),
+      ],
+      foot: [['', 'Closing balance', fmt(s.chargesCents), fmt(s.creditsCents), fmt(s.closingCents)]],
+      showFoot: 'lastPage',
+      theme: 'striped',
+      styles: { font: 'helvetica', fontSize: 9, cellPadding: 2, textColor: TEXT, overflow: 'linebreak' },
+      headStyles: { fillColor: BRAND, textColor: [255, 255, 255], fontStyle: 'bold' },
+      footStyles: { fillColor: [244, 246, 249], textColor: TEXT, fontStyle: 'bold' },
+      columnStyles: { 0: { cellWidth: 24 }, 2: { cellWidth: 26, halign: 'right' }, 3: { cellWidth: 26, halign: 'right' },
+        4: { cellWidth: 28, halign: 'right' } },
+      didParseCell: (d) => { if (d.section !== 'body' && d.column.index >= 2) d.cell.styles.halign = 'right'; },
+    });
+    y = doc.lastAutoTable.finalY + 6;
+    if (!s.lines.length) {
+      if (y + 8 > pageH - FOOTER_SPACE) { doc.addPage(); y = M; }
+      setFont(doc, 9, 'normal', MUTED);
+      doc.text('No invoices or payments in this period.', M, y, { baseline: 'top' });
+      y += 6;
+    }
+    if (y + 8 > pageH - FOOTER_SPACE) { doc.addPage(); y = M; }
+    setFont(doc, 9, 'normal', MUTED);
+    doc.text('All amounts in BZ$.', M, y, { baseline: 'top' });
+
+    const pages = doc.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+      doc.setPage(p);
+      setFont(doc, 8, 'normal', MUTED);
+      doc.text('Statement · ' + (s.customer.name || 'Customer') + ' · ' + statement.periodText(s), M, pageH - 8);
+      if (pages > 1) doc.text('Page ' + p + ' of ' + pages, R, pageH - 8, { align: 'right' });
+    }
+    return doc;
+  }
+
+  /** A customer statement as a PDF Blob, with the current business details, logo and page size. */
+  async function statementBlob(s, now = new Date()) {
+    const [, settings] = await Promise.all([ensureLibs(), db.getSettings()]);
+    return buildStatement(s, settings.business, settings.logo, settings.pageSize, now).output('blob');
+  }
+
+  /**
    * Build the PDF of a receipt, invoice or quote (r.type === 'quote': titled QUOTATION) and return it as a Blob.
    * Uses the current logo, page size and payment instructions from Settings (none is snapshotted on the document).
    */
@@ -732,5 +825,5 @@
     return build(r, logo, pageSize, { paymentInstructions }).output('blob');
   }
 
-  window.pdf = { summaryShowsGst, ensureLibs, documentBlob, paymentBlob, buildPayment, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, listBlob, buildList, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
+  window.pdf = { summaryShowsGst, ensureLibs, documentBlob, paymentBlob, buildPayment, summaryBlob, buildSummary, gstSummaryBlob, buildGstSummary, listBlob, buildList, statementBlob, buildStatement, receiptBlob: documentBlob, quoteBlob: documentBlob, PAGE_SIZES };
 })();

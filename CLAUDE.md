@@ -423,6 +423,12 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   each invoice's balance then (payments dated up to `to`); aging adds up to the closing balance. Void invoices and
   quotes never count. Amounts show as `$` with "All amounts in BZ$"; no GST column. `empty` (no lines, nothing
   owed) shows "All clear!". Test: `tests/browser/statement.e2e.js` (demo data: Test Company Ltd).
+- **Phase 3 (PDF + share):** `pdf.statementBlob(s)` / `buildStatement` (current business, logo, Letter/A4; header
+  as invoices without a GST TIN; STATEMENT with Generated / From / To; Statement for; Summary; Aging; Activity table
+  Date / Details / Charge / Payment / Balance with Opening and Closing rows; "All amounts in BZ$."). File
+  `statement.fileName(s)` = `Statement-<Name>-<YYYY-MM of the period end>.pdf`. Shared with `detail.sharePanel`
+  (rebuilt on every change); WhatsApp text `statement.text` goes to the customer's phone, or with no phone WhatsApp
+  asks who to send to. The PDF's en dash is one WinAnsi byte, so PDF text tests match "30 days)".
 
 ## First-run welcome (branch feature/welcome, toucanbill-v51)
 

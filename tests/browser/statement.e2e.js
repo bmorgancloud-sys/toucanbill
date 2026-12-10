@@ -141,6 +141,53 @@ test('the closing balance this month matches "Owes $X" on Customers', async () =
   assert.equal('Owes ' + closing, owes);
 });
 
+const pdfText = (expr) => evaluate(`(${expr}).then((b) => b.text())`);
+
+test('PDF: same header as invoices, STATEMENT, period, customer, balances, aging, lines; file name and WhatsApp', async () => {
+  await go('#/statement/' + company.id, `!!document.querySelector('.statement-share .btn')`);
+  await customRange(daysAgo(25), daysAgo(0));
+  await waitFor(`!!document.querySelector('.statement-share .btn') && !document.querySelector('.statement-share .btn').disabled`, 'PDF ready', 15000);
+  const [paid, open] = company.invoices;
+  const doc = await evaluate(`(async () => {
+    const records = await db.getAll('receipts');
+    const c = await db.get('customers', ${company.id});
+    window.__s = statement.build(records, c, { from: ${JSON.stringify(daysAgo(25))}, to: ${JSON.stringify(daysAgo(0))} });
+    return { file: statement.fileName(window.__s), closing: window.__s.closingCents };
+  })()`);
+  assert.equal(doc.file, 'Statement-Test-Company-Ltd-' + daysAgo(0).slice(0, 7) + '.pdf');
+  const pdfStr = await pdfText(`pdf.statementBlob(window.__s)`);
+  for (const s of ['(Test Store)', '(STATEMENT)', '(Generated)', '(From)', '(To)', '(STATEMENT FOR)', '(Test Company Ltd)',
+    '(Opening balance)', '(Closing balance)', '(Overdue on ', '(AGING ', '(Current)', '30 days)', '(60+ days)', '(ACTIVITY)',
+    '(Invoice ' + open.number + ' \\(due ', '(Down payment ' + open.number + '-P1 \\(Cash\\))', '(Payment ' + paid.number + '-P2 \\(Bank transfer\\))',
+    '(Payment ' + open.number + '-P2 \\(E-Kyash\\))', '(All amounts in BZ$.)', '(' + money(doc.closing) + ')']) {
+    assert.ok(pdfStr.includes(s), 'statement PDF has ' + s);   // (the en dash in "1–30 days" is one WinAnsi byte)
+  }
+  assert.ok(!/GST/.test(pdfStr), 'no GST anywhere on a statement');
+  // Share PDF where the browser can share files, else Download + WhatsApp; the WhatsApp text goes to the customer's number.
+  assert.match(await text('.statement-share .btn'), /^(Share PDF|Download PDF & send on WhatsApp)$/);
+  const wa = await evaluate(`document.querySelector('.statement-share a.btn-whatsapp').href`);
+  assert.match(wa, /^https:\/\/wa\.me\/5010000\d{3}\?text=Hi%20Test%2C%20here%20is%20your%20statement%20from%20Test%20Store\./);
+  assert.match(decodeURIComponent(wa), /Closing balance: BZD \$[\d,]+\.\d\d/);
+  assert.deepEqual(await problems(), []);
+});
+
+test('a customer with no phone: the statement still shares (WhatsApp asks who to send to)', async () => {
+  const id = await evaluate(`(async () => {
+    const s = await db.getSettings();
+    const id = await db.put('customers', { name: 'Test Customer No Phone', phone: '', email: '', tin: '', address: '' });
+    await db.saveNewDocument('receipt', receipt.buildInvoice({ customer: { name: 'Test Customer No Phone', phone: '' },
+      lines: [{ description: 'Test Product A', qtyMilli: 1000, unitCents: 4000, zeroRated: true }],
+      dueDate: calc.defaultDueDate(new Date()), notes: '', downPayment: { amountCents: 1500, method: 'digiwallet' } }, s));
+    return id;
+  })()`);
+  await go('#/statement/' + id, `!!document.querySelector('.statement-share .btn') && !document.querySelector('.statement-share .btn').disabled`);
+  assert.match(await text('.statement-balances tr.grand'), /\$25\.00/);
+  assert.match(await text('.statement-body'), /Down payment INV-\d{4}-P1 \(DigiWallet\)/);
+  assert.equal(await text('.statement-head'), (await text('.statement-head')).replace(/\+501/, ''), 'no phone line');
+  assert.match(await evaluate(`document.querySelector('.statement-share a.btn-whatsapp').href`), /^https:\/\/wa\.me\/\?text=Hi%20Test%2C%20here%20is%20your%20statement/);
+  assert.deepEqual(await problems(), []);
+});
+
 test('a missing customer says so', async () => {
   await go('#/statement/99999', `/no longer exists/.test(document.getElementById('view').innerText)`);
 });
