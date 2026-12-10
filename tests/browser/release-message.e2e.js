@@ -14,7 +14,7 @@ const harness = require('./harness.js');
 
 let page, evaluate, waitFor;
 const KEY = 'resibobz.lastReleaseShown';
-const RELEASE_ID = 'statements-v1';
+const RELEASE_ID = 'statements-v2';
 const RELEASE_LINE = '📒 Sen yu customa dehn statement, easy!\nTap ya';
 const PREVIOUS_LINE = '🔎 Find any invoice quick, print di list!\nTap ya';   // the last release's line (list filters), now in the rotation
 // What a later deploy will carry: a different release block in its app.js.
