@@ -188,7 +188,7 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
   localStorage `resibobz.lastReleaseShown` holds the release id already shown in a popup (try/catch; blocked storage =
   always line 0; a `?update-preview` never marks it); starting the app marks nothing.
   A `\n` in a line is a real break: the headline has `white-space: pre-line`, set with `textContent` (never innerHTML),
-  1.125rem under 400px. Current release `statements-v1`: line 0 "📒 Sen yu customa dehn statement,
+  1.125rem under 400px. Current release `statements-v2` (toucanbill-v60, same line again: v58 had shown phones a random line): line 0 "📒 Sen yu customa dehn statement,
   easy!\nTap ya"; the list-filters line is line 1 in the rotation (the back-dating line was dropped, so seven lines).
   Each release also updates the release ID/line in release-message.e2e.js and update.e2e.js (the list). Phones on v58
   or older still run the old popup code for the update to v59: its popup shows their own version's line, and v59
@@ -207,8 +207,17 @@ to date." (within 2 minutes, once). Opening the app with `?update-preview` (or `
 and chip with no update, to look at them; Update now then toasts that it was a preview.
 **Installs up to v41 run the old code**, which shows the old blue "Update available, tap to reload" bar: the update
 to v43 still looks like that; later updates show the popup. (The old-version update tests still tap `.update-bar`.)
-A waiting worker is offered again on every load, and activates by itself
-once every tab is closed. Other tabs that see the new worker take control reload straight away if nothing
+A waiting worker is offered again on every load. **"Later" holds until "Update now"** (from v60, sw.js HOLD): the
+browser still activates a waiting worker by itself once every tab is closed, but then the new worker keeps serving
+the version the phone was running (the held cache, named by a `__toucanbill/held` entry in its own cache) until
+Update now. Only versions that can offer a held update hold: each v60+ cache has a `__toucanbill/hold-aware` marker,
+so the update FROM v59 or older still applies on close. SKIP_WAITING ("Update now" on a waiting worker) first stores
+`__toucanbill/accepted`, so that activation never holds. While held: fetches come from the held cache only;
+`GET_STATE` answers `{ version, held }`; update.js (`controllerState`) shows the chip and popup on every start, Check
+for updates offers it, Settings shows the held version; Update now posts `RELEASE_HOLD` (held cache deleted, every
+tab gets `HOLD_RELEASED` and reloads). A newer deploy while held waits as usual; Update now on it activates with
+`accepted` and drops both older caches. Test: `tests/browser/hold.e2e.js` (cache names must start `toucanbill-`).
+Other tabs that see the new worker take control reload straight away if nothing
 is unsaved, otherwise at the next navigation once the draft is empty. The first install shows no prompt.
 Installs up to `resibobz-v18` had no prompt, so `sw.js` skips waiting once when it finds one of those caches.
 iOS resumes an installed app without reloading it, so `update.js` also calls `registration.update()` on
@@ -442,7 +451,7 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   `#/statement/<id>/send` (This month, scrolled to Share PDF; `/send` is dropped from the address). A balance with no
   saved customer (matched by `calc.balanceFor`) shows **Add to customers** instead: saves the name and phone from
   the invoices, then opens the statement.
-- **Release:** `statements-v1`, toucanbill-v58.
+- **Release:** `statements-v1`, toucanbill-v58; re-released as `statements-v2` (toucanbill-v60) so the main popup shows the line.
 
 ## First-run welcome (branch feature/welcome, toucanbill-v51)
 

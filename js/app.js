@@ -17,7 +17,7 @@
   // Keep it valid JSON between the two markers (double quotes; "\n" is a line break). Every line must fit the update
   // popup at 320px (the layout browser test checks).
   const RELEASE = /* release-json */ {
-    "id": "statements-v1",
+    "id": "statements-v2",
     "lines": [
       "📒 Sen yu customa dehn statement, easy!\nTap ya",
       "🔎 Find any invoice quick, print di list!\nTap ya",

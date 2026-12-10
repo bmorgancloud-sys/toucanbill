@@ -15,7 +15,9 @@
  *    closes the popup and keeps the chip; tapping the chip opens the popup again.
  * "Update now" tells the waiting worker to activate (SKIP_WAITING) and reloads once it controls the page. If something
  * unsaved is on screen it asks first. After the reload a toast says the update is done. A waiting worker also
- * activates on its own once every tab of the app is closed.
+ * activates on its own once every tab of the app is closed, but then it HOLDS (sw.js): it keeps serving this version
+ * until "Update now", which then posts RELEASE_HOLD instead (`held`). Every start asks the worker (GET_STATE) and
+ * shows the chip and popup again while held.
  *
  * Other open tabs: when one tab accepts the update, the rest see `controllerchange` and reload
  * only when it's safe: straight away if nothing unsaved is on screen, otherwise at the next
@@ -56,6 +58,7 @@
   let accepted = false;      // the user tapped "Update now" in this tab
   let reloading = false;
   let waiting = null;        // the worker to activate (null in a preview)
+  let held = false;          // `waiting` is the ACTIVE worker holding this version after "Later" (sw.js); Update now releases it
   let isPreview = false;
   let offered = false;       // the popup has opened by itself in this page load
   let pop = null;            // the popup <dialog>
@@ -125,14 +128,26 @@
     } catch (e) { return null; }
   }
 
-  /** CACHE_VERSION of service worker `sw` (any state), or '' after 2 seconds without an answer. */
-  function askVersion(sw) {
+  /** Send `msg` to service worker `sw` and resolve with its answer, or null after `ms` without one. Never rejects. */
+  function ask(sw, msg, ms = 2000) {
     return new Promise((resolve) => {
       const ch = new MessageChannel();
-      ch.port1.onmessage = (e) => resolve(String(e.data || ''));
-      setTimeout(() => resolve(''), 2000);
-      try { sw.postMessage({ type: 'GET_VERSION' }, [ch.port2]); } catch (e) { resolve(''); }
+      ch.port1.onmessage = (e) => resolve(e.data);
+      setTimeout(() => resolve(null), ms);
+      try { sw.postMessage(msg, [ch.port2]); } catch (e) { resolve(null); }
     });
+  }
+
+  /** CACHE_VERSION of service worker `sw` (any state), or '' after 2 seconds without an answer. */
+  const askVersion = (sw) => ask(sw, { type: 'GET_VERSION' }).then((v) => String(v || ''));
+
+  /** The controlling worker's state: { version, held } (held: the cache of the version still served, or null). */
+  async function controllerState() {
+    const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (!sw) return null;
+    const s = await ask(sw, { type: 'GET_STATE' }, 1500);
+    if (s && typeof s === 'object') return { version: String(s.version || ''), held: s.held || null };
+    return { version: await askVersion(sw), held: null };   // a worker from before v60
   }
 
   /**
@@ -210,9 +225,10 @@
    * Show an update: the chip, and the popup when it's a calm moment (or straight away with `open`).
    * `worker` is the installed worker waiting to take over (null in a preview).
    */
-  function showPrompt(worker, { open = false } = {}) {
+  function showPrompt(worker, { open = false, hold = false } = {}) {
     const fresh = worker && worker !== waiting;
     waiting = worker;
+    held = !!worker && hold;
     isPreview = !worker;
     showChip();
     if (!fresh) {
@@ -254,6 +270,11 @@
     updateBtn.disabled = true;
     updateBtn.textContent = 'Updating…';
     try { sessionStorage.setItem(UPDATED_KEY, String(Date.now())); } catch (e) { /* blocked: no toast afterwards */ }
+    if (held) {
+      // The new version is already active but holding this one (after "Later" and closing the app): release it.
+      await ask(worker, { type: 'RELEASE_HOLD' }, 5000);
+      return reload();
+    }
     if (updateReady || worker.state === 'activated' || worker.state === 'redundant') return reload();
     worker.postMessage({ type: 'SKIP_WAITING' }); // controllerchange then reloads
   }
@@ -295,9 +316,21 @@
       updateReady = true;
       if (accepted || (!onForm() && !hasDraft())) reload();
     });
+    // Another tab tapped "Update now" on a held update: this tab's files are gone, so reload as on controllerchange.
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (!e.data || e.data.type !== 'HOLD_RELEASED') return;
+      updateReady = true;
+      if (accepted || (!onForm() && !hasDraft())) reload();
+    });
 
     navigator.serviceWorker.register('sw.js')
       .then((reg) => {
+        // "Later", then the app was closed: the new version is active but still serving this one (sw.js). Offer it.
+        controllerState().then((s) => {
+          if (s && s.held && !reg.waiting && navigator.serviceWorker.controller) {
+            showPrompt(navigator.serviceWorker.controller, { hold: true });
+          }
+        });
         const watch = (worker) => {
           if (!worker) return;
           const check = () => {
@@ -350,13 +383,17 @@
       showPrompt(worker, { open: true });
       return 'update';
     }
+    const s = await controllerState();
+    if (s && s.held && navigator.serviceWorker.controller) {   // held after "Later": still an update to take
+      showPrompt(navigator.serviceWorker.controller, { open: true, hold: true });
+      return 'update';
+    }
     return 'current';
   }
 
-  /** CACHE_VERSION of the worker running this page, or '' if there is none. */
+  /** The version this page really runs (the held one while "Later" holds), or '' if there is none. */
   function version() {
-    const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
-    return sw ? askVersion(sw) : Promise.resolve('');
+    return controllerState().then((s) => (s ? s.held || s.version : ''));
   }
 
   /** Show the popup and chip with no update (?update-preview), unless a real update is already showing. */
