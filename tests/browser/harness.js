@@ -57,6 +57,11 @@ function serve(root = ROOT) {
     const headers = { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
     // Dev-only pages under tests/ (inline scripts; Netlify returns 404 for them) run without the CSP.
     if (!p.startsWith('/tests/')) Object.assign(headers, SECURITY_HEADERS);
+    // server.rewrite = { '/js/app.js': (src) => newSrc }: serve a changed copy of a file (e.g. the next release's message).
+    if (server.rewrite && server.rewrite[p]) {
+      res.writeHead(200, headers).end(server.rewrite[p](fs.readFileSync(file, 'utf8')));
+      return;
+    }
     if (p === '/sw.js' && server.swVersion) {
       const src = fs.readFileSync(file, 'utf8').replace(/const CACHE_VERSION = '[^']*'/, `const CACHE_VERSION = '${server.swVersion}'`);
       res.writeHead(200, headers).end(src);
@@ -209,7 +214,7 @@ async function open(hash = '#/new', { root, gst = true, welcome = false } = {}) 
 /**
  * A snapshot ({ rows: { settings: [...] }, local: {...} }) without what updating to this version adds on purpose:
  * the Charge GST settings row, gstEnabled (db.ensureDefaults; check it with gstSetting()), and localStorage
- * resibobz.lastReleaseShown (the release message, js/update.js whatsNew; set a moment after start). Update tests
+ * resibobz.lastReleaseShown (the release message, set when an update popup shows a release's line). Update tests
  * compare everything else row for row.
  */
 const RELEASE_KEY = 'resibobz.lastReleaseShown';
