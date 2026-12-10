@@ -5,7 +5,7 @@
  * An invoice is a sale stored with the receipts: type 'receipt' (so every sales and GST total counts its full total
  * on the invoice date, paid or not) plus kind 'invoice', a due date and a list of payments (record shape: js/receipt.js).
  * Anything saved before invoices existed has no `kind`: it is a receipt, paid in full at the sale. Nothing here
- * rewrites a record; addPayment, removeLastPayment and editInvoice return a new record for db.js to save.
+ * rewrites a record; addPayment, removePayment and editInvoice return a new record for db.js to save.
  *
  * Status is derived, never stored: void (voided), paid (balance 0), overdue (balance > 0 and today is after the
  * due date), partial (part paid) or unpaid (nothing paid). All money is integer cents.
@@ -20,7 +20,7 @@
 
   const DUE_DAYS = 14;   // default due date: 14 days after the invoice date
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const METHODS = receipt.PAYMENT_METHODS.map((m) => m.id);
+  const METHODS = receipt.INVOICE_PAYMENT_METHODS.map((m) => m.id);   // invoice payments (receipts: PAYMENT_METHODS)
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const fail = (message) => { throw new Error('Not saved: ' + message); };
 
@@ -213,7 +213,7 @@
     let paid = 0;
     for (const p of inv.payments) {
       if (!p || !Number.isSafeInteger(p.amountCents) || p.amountCents <= 0) return 'A payment must be more than $0.00.';
-      if (!METHODS.includes(p.method)) return 'A payment has no valid method (cash, card or transfer).';
+      if (!METHODS.includes(p.method)) return 'A payment has no valid method (' + METHODS.join(', ') + ').';
       if (!filter.parseDay(p.date)) return 'A payment has a damaged date.';
       if (p.date < day) return 'A payment is dated before the invoice.';
       if (p.ref) {
@@ -269,18 +269,32 @@
     return { ...inv, payments: [...(inv.payments || []), { ref: nextPaymentRef(inv), ...p, at: now.toISOString() }] };
   }
 
-  /** The invoice without its most recent payment, which goes into its history (never silently deleted). Only the last can go. */
-  function removeLastPayment(inv, now = new Date()) {
+  /**
+   * The invoice without payment `ref` (any one of them, e.g. a mistake), which goes into its history (never silently
+   * deleted). Its reference is never used again (nextPaymentRef reads the history). Throws "Not saved: ..." if refused.
+   */
+  function removePayment(inv, ref, now = new Date()) {
     if (!isInvoice(inv)) fail('only invoices have payments to remove.');
     if (inv.voided) fail("this invoice is void, so its payments can't change.");
     const payments = inv.payments || [];
     if (!payments.length) fail('this invoice has no payments to remove.');
-    const last = payments[payments.length - 1];
+    const index = payments.findIndex((p) => p.ref === ref);
+    if (index < 0) fail('that payment is not on this invoice any more.');
     return {
       ...inv,
-      payments: payments.slice(0, -1),
-      history: [...(inv.history || []), { at: now.toISOString(), action: 'payment-removed', payment: last }],
+      payments: payments.filter((_, i) => i !== index),
+      history: [...(inv.history || []), { at: now.toISOString(), action: 'payment-removed', payment: payments[index] }],
     };
+  }
+
+  /** The invoice without its most recent payment (removePayment of the last one). */
+  function removeLastPayment(inv, now = new Date()) {
+    const payments = (inv && inv.payments) || [];
+    const last = payments[payments.length - 1];
+    if (!isInvoice(inv)) fail('only invoices have payments to remove.');
+    if (inv.voided) fail("this invoice is void, so its payments can't change.");
+    if (!last) fail('this invoice has no payments to remove.');
+    return removePayment(inv, last.ref, now);
   }
 
   const lineKey = (lines) => JSON.stringify((lines || []).map((l) =>
@@ -431,7 +445,7 @@
     DUE_DAYS, STATUSES, LIST_FILTERS, kindOf, isInvoice, invoiceDay, defaultDueDate,
     amountPaid, balance, status, statusLabel, listTotals, owedSummary, daysOverdue,
     validateDueDate, validatePayment, paymentProblem, paymentDayLimits, paymentFigures, validateInvoice, nextPaymentRef, canEditLines, needsPhone, parseAmount,
-    addPayment, removeLastPayment, editInvoice, customerBalances,
+    addPayment, removeLastPayment, removePayment, editInvoice, customerBalances,
   };
 
   if (isNode) module.exports = api;

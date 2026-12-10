@@ -299,7 +299,7 @@ test('backup: export keeps gstEnabled; import restores it; a file without it get
   await setGstInSettings(false);
   const file = await evaluate(`backup.collect().then((b) => JSON.stringify(b))`);
   const f = JSON.parse(file);
-  assert.equal(f.schemaVersion, 4);
+  assert.equal(f.schemaVersion, 5);
   assert.equal(f.settings.gstEnabled, false);
   assert.equal(f.receipts.find((r) => r.number === 'INV-0001').gstOff, true);
   await evaluate(`db.setSetting('gstEnabled', true).then(() => true)`);

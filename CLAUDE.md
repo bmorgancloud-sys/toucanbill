@@ -232,7 +232,9 @@ New Receipt saves to `#/receipt/<id>/saved` (shows "Saved. View in History" once
 - Customer name/phone are free text on the receipt; saved customers/products are only suggestions,
   offered as type-ahead on New Receipt (and filled in from saved receipts, see Auto-save below). Picking a product fills description, price and zero-rated;
   picking a customer fills name, phone, TIN and address.
-- Payment methods: `cash`, `card`, `transfer`.
+- Payment methods: `cash`, `card`, `transfer` (receipts). Invoice payments (down payments and later ones) also take
+  `cheque`, `digiwallet`, `ekyash`, `other` (`receipt.INVOICE_PAYMENT_METHODS`, label via `receipt.payLabel`: transfer
+  reads "Bank transfer" there; `paymentLabel` stays "Transfer" for receipts). Seven chips, `.pay-methods` (2 per row on phones).
 - The detail screen shows a USD total at the fixed peg BZD 2 = USD 1 (`money.bzdToUsdCents`). Display only, never stored.
 - There is no per-receipt notes field; the detail screen shows the footer note snapshot as "Note".
 
@@ -326,7 +328,8 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
   `receiptId`, `receiptNumber`; receipts may carry `quoteId`, `quoteNumber`) and **3** (invoices: `receipts` may hold
   invoices, each checked with `calc.validateInvoice` plus payment refs `<number>-P<n>`; an invoice in a format 1/2 file
   is refused) and **4** (Charge GST: optional `settings.gstEnabled` boolean; records may carry `gstOff: true`; a file
-  without `gstEnabled` gets the one-time rule on import). Export writes 4. Format 1/2 records import unchanged and read
+  without `gstEnabled` gets the one-time rule on import) and **5** (statements: invoice payments may use cheque /
+  digiwallet / ekyash / other; a format 1-4 file with one of those is refused). Export writes 5. Format 1/2 records import unchanged and read
   as paid receipts. `settings.paymentInstructions` is optional in every format (a string when present).
 - **If you change the record shapes, bump `backup.SCHEMA_VERSION`**, keep reading the old version in
   `parse` (add it to `SUPPORTED_VERSIONS`, migrate on import), and add a test.
@@ -353,12 +356,13 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   Same INV- counter as receipts (`saveNewDocument('receipt', receipt.buildInvoice(...))`). No DB version bump.
 - **Old records have no `kind`:** they are receipts, paid in full (`calc.kindOf`). Never rewritten.
 - **Money in cents:** `balance = total − sum(payments)`, never negative. Each payment is > 0 and ≤ the balance (the down
-  payment ≤ the total), by cash/card/transfer, dated from the invoice date to today (`calc.validatePayment`, inline text).
+  payment ≤ the total), by any invoice payment method, dated from the invoice date to today (`calc.validatePayment`, inline text).
 - **Status is derived:** void → paid (balance 0) → overdue (balance > 0, today after the due date; due today is not
   overdue) → partial → unpaid.
 - **Payments are not sales:** refs `INV-0042-P1`, `-P2`… (never reused: an undone P2 makes the next one P3), no INV-
   number, no GST. The down payment is P1, numbered in the same transaction as the invoice.
-- **db.js:** `recordPayment`, `undoLastPayment` (last one only, logged in `history`), `updateInvoice` (due date, notes,
+- **db.js:** `recordPayment`, `removePayment(id, ref)` (any payment, logged in `history`; the ref is never reused;
+  `undoLastPayment` = the last one, kept for older code/tests), `updateInvoice` (due date, notes,
   phone any time; customer and lines only while unpaid), `voidReceipt` (logs `paidCents` on invoices). Each is one
   read-change-write transaction, so a double tap can't pay twice and a refusal writes nothing.
 - A customer name is required; a missing phone is only a warning (`calc.needsPhone`). Void invoices drop out of what
@@ -370,7 +374,7 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   phone warning, due date, notes, optional "Down payment today" (amount + method; blank or 0 = credit sale).
   `#/invoice/<id>` (views/invoice.js): status badge, total / paid / balance (+ balance in USD), Record payment (amount
   defaults to the balance; `calc.paymentProblem` puts each message under its field), payments with a per-payment
-  "Receipt" share panel, Undo last payment, Share PDF, Edit, Void ("$X was received on this invoice. Voiding won't
+  "Receipt" share panel and a Delete (confirmed, says the new balance), Share PDF, Edit, Void ("$X was received on this invoice. Voiding won't
   refund it."). `#/invoice/<id>/edit` (views/invoice-edit.js): the full editor while unpaid, else due date / notes / phone.
 - **PDFs:** the invoice is titled INVOICE (due date, Amount paid, large Balance due, the payments, PAYMENT INSTRUCTIONS
   from the `paymentInstructions` setting when filled in, notes; PAID watermark in green, VOID in red).

@@ -342,7 +342,7 @@
     if (isInvoice && r.payments.length) {
       ny = sectionTitle(doc, 'Payments', ny, pageH);
       ny = gridTable(doc, ny, ['Reference', 'Date', 'Method', 'Note', 'Amount'],
-        r.payments.map((p) => [p.ref, receipt.formatDay(p.date), receipt.paymentLabel(p.method), p.note || '', fmt(p.amountCents)]),
+        r.payments.map((p) => [p.ref, receipt.formatDay(p.date), receipt.payLabel(p.method), p.note || '', fmt(p.amountCents)]),
         {
           foot: ['Total paid', '', '', '', fmt(paid)], rightFrom: 4,
           columnStyles: { 0: { cellWidth: 38 }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 4: { cellWidth: 28 } },
@@ -404,7 +404,7 @@
     y = sectionTitle(doc, 'This payment', y, pageH);
     y = gridTable(doc, y, null, [
       ['Amount paid now', fmt(p.amountCents)],
-      ['Method', receipt.paymentLabel(p.method)],
+      ['Method', receipt.payLabel(p.method)],
       ...(p.note ? [['Note', p.note]] : []),
     ], { width: 120, columnStyles: { 1: { cellWidth: 50 } } }) + 6;
     y = sectionTitle(doc, 'Invoice ' + inv.number, y, pageH);
@@ -554,7 +554,7 @@
       y = sectionTitle(doc, 'Payments received on earlier invoices', y, pageH);
       y = gridTable(doc, y, ['Payment', 'Invoice date', 'Customer', 'Method', 'Amount'],
         d.received.map((p) => [p.ref, receipt.formatDate(p.invoice.date), (p.invoice.customer && p.invoice.customer.name) || '',
-          receipt.paymentLabel(p.method), fmt(p.amountCents)]),
+          receipt.payLabel(p.method), fmt(p.amountCents)]),
         { foot: ['Total', '', '', '', fmt(d.receivedCents)], rightFrom: 4, columnStyles: { 1: { cellWidth: 26 }, 3: { cellWidth: 20 }, 4: { cellWidth: 26 } } });
     }
 

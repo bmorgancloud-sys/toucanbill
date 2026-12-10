@@ -112,7 +112,7 @@ test('paymentText: one payment, the figures as they stood then, no items', () =>
   const f = { payment: { ref: 'INV-0042-P2', date: '2026-11-28', amountCents: 15000, method: 'transfer' }, number: 2, paidToDateCents: 25000, balanceAfterCents: 5000 };
   assert.equal(r.paymentText(inv, f), [
     'Corner Shop', 'Payment received INV-0042-P2 (28 Nov 2026)', 'For invoice INV-0042', '',
-    'Amount paid: BZD $150.00 (Transfer)', 'Total paid to date: $250.00 of $300.00', 'Balance remaining: $50.00', 'GST TIN: 000123456',
+    'Amount paid: BZD $150.00 (Bank transfer)', 'Total paid to date: $250.00 of $300.00', 'Balance remaining: $50.00', 'GST TIN: 000123456',
   ].join('\n'));
   assert.match(r.paymentText(inv, { ...f, balanceAfterCents: 0 }), /Balance remaining: \$0\.00 \(paid in full\)/);
 });

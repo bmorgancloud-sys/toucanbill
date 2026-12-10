@@ -243,7 +243,7 @@ test('4. export, clear everything, import: all data matches and numbering contin
   assert.equal(name, 'toucanbill-backup-' + today + '.json');
   const file = JSON.parse(text);
   assert.equal(file.app, 'ResiboBZ');
-  assert.equal(file.schemaVersion, 4);
+  assert.equal(file.schemaVersion, 5);
   assert.deepEqual(file.counters, { receipt: 3, quote: 0 });
   assert.match(file.settings.logo.dataUrl, /^data:image\/png;base64,/);
   assert.match(await evaluate(`document.querySelector('#backup').textContent`), /Last backup: today \(\d\d \w{3} \d{4}/);

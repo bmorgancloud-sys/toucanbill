@@ -18,6 +18,8 @@
  *   4 (Charge GST setting): settings may hold gstEnabled (boolean); receipts, invoices and quotes saved with GST off
  *     carry gstOff: true (rate 0, no GST or TIN shown). A file without gstEnabled (any format) gets it on import:
  *     on if any record charged GST (receipt.gstUsed), otherwise off (db.replaceAll).
+ *   5 (statements): invoice payments may use the new methods cheque, digiwallet, ekyash and other
+ *     (receipt.INVOICE_PAYMENT_METHODS); an earlier format allows only cash, card and transfer. Nothing else changed.
  * Import replaces ALL data in one IndexedDB transaction (db.replaceAll), so a bad file or a
  * failure part-way leaves the existing data untouched.
  */
@@ -29,8 +31,9 @@
   // also accepted, in case a later version writes it.
   const APP = 'ResiboBZ';
   const APP_NAMES = [APP, 'Toucan Bill'];
-  const SCHEMA_VERSION = 4;
-  const SUPPORTED_VERSIONS = [1, 2, 3, 4];
+  const SCHEMA_VERSION = 5;
+  const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5];
+  const FORMAT4_METHODS = ['cash', 'card', 'transfer'];
   const calc = typeof module !== 'undefined' && module.exports ? require('./calc.js') : root.calc;
   const COUNTER_TYPES = ['receipt', 'quote'];
   const LIST_KEYS = ['products', 'customers', 'receipts', 'quotes'];
@@ -146,6 +149,7 @@
       const err = calc.validateInvoice(r);
       if (err) fail('Invoice ' + r.number + ': ' + err);
       for (const p of r.payments) {
+        if (version < 5 && !FORMAT4_METHODS.includes(p.method)) fail('Invoice ' + r.number + ' has a payment by ' + p.method + ', which needs a format 5 backup.');
         if (!isStr(p.ref) || !p.ref.startsWith(r.number + '-P')) fail('Invoice ' + r.number + ' has a damaged payment reference.');
       }
     }

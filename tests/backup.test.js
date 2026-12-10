@@ -28,7 +28,7 @@ function dump() {
 test('build: header, settings without counters or device keys, counters section', () => {
   const b = backup.build(dump(), NOW);
   assert.equal(b.app, 'ResiboBZ');
-  assert.equal(b.schemaVersion, 4);
+  assert.equal(b.schemaVersion, 5);
   assert.equal(b.exportedAt, NOW.toISOString());
   assert.deepEqual(b.counters, { receipt: 3, quote: 0 });
   assert.equal(b.settings.logo.dataUrl, 'data:image/png;base64,iVBOR');
@@ -156,7 +156,7 @@ test('format 3 round trip keeps invoices, their payments and history; summary co
   d.settings.counter_receipt = 4;
   d.receipts.push(invoiceDoc(4, 'INV-0004'));
   const file = backup.build(d, NOW);
-  assert.equal(file.schemaVersion, 4);
+  assert.equal(file.schemaVersion, 5);
   const b = backup.parse(JSON.stringify(file));
   assert.deepEqual(b.receipts, d.receipts);
   const inv = b.receipts[3];
@@ -165,6 +165,17 @@ test('format 3 round trip keeps invoices, their payments and history; summary co
   assert.equal(calc.balance(inv), 15000);
   assert.deepEqual(backup.countersFor(b), { receipt: 4, quote: 0 }, 'invoices share the receipt counter');
   assert.equal(backup.summary(b), '3 receipts, 1 invoice, 1 product, 1 customer, exported 2026-11-20');
+});
+
+test('format 5: payments by cheque, DigiWallet, E-Kyash or other round-trip; format 4 files still import', () => {
+  const d = dump();
+  const inv = invoiceDoc(4, 'INV-0004');
+  inv.payments[1] = { ...inv.payments[1], method: 'ekyash' };
+  d.receipts.push(inv);
+  const b = backup.parse(JSON.stringify(backup.build(d, NOW)));
+  assert.equal(b.receipts[3].payments[1].method, 'ekyash');
+  const old = { ...backup.build({ ...dump(), receipts: [...dump().receipts, invoiceDoc(4, 'INV-0004')] }, NOW), schemaVersion: 4 };
+  assert.deepEqual(backup.parse(JSON.stringify(old)).receipts, old.receipts, 'a format 4 file imports unchanged');
 });
 
 test('format 1 and 2 records import unchanged and read as paid receipts', () => {
@@ -194,7 +205,8 @@ test('format 3 rejects damaged invoices with a clear message', () => {
     /Invoice INV-0004: The payments add up to more than the invoice total/);
   bad((f, inv) => { inv.payments[1].ref = 'INV-0004-P1'; }, /share the reference INV-0004-P1/);
   bad((f, inv) => { inv.payments[1].ref = 'INV-9999-P2'; }, /damaged payment reference/);
-  bad((f, inv) => { inv.payments[0].method = 'cheque'; }, /no valid method/);
+  bad((f, inv) => { inv.payments[0].method = 'bitcoin'; }, /no valid method/);
+  bad((f, inv) => { f.schemaVersion = 4; inv.payments[0].method = 'cheque'; }, /INV-0004 has a payment by cheque, which needs a format 5 backup/);
   bad((f, inv) => { inv.payments[0].amountCents = 0; }, /more than \$0\.00/);
   bad((f, inv) => { inv.dueDate = '2026-11-01'; }, /due date can't be before the invoice date/);
   bad((f, inv) => { inv.customer.name = ''; }, /customer's name/);

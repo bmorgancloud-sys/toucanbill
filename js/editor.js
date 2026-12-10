@@ -335,9 +335,9 @@
           downHeading,
           h('p', { class: 'field-hint' }, 'Optional. Leave blank for a credit sale with nothing paid yet.'),
           field('Amount paid now ($)', downAmount),
-          h('fieldset', { class: 'segmented' },
+          h('fieldset', { class: 'segmented pay-methods' },
             h('legend', null, 'Paid by'),
-            receipt.PAYMENT_METHODS.map((m) => [
+            receipt.INVOICE_PAYMENT_METHODS.map((m) => [
               h('input', {
                 type: 'radio', name: 'down-method', id: 'down-' + m.id, value: m.id,
                 checked: draft.downMethod === m.id,

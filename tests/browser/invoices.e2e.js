@@ -213,6 +213,7 @@ test('invoices in the database: shared INV- numbers, down payment P1, payments, 
     const undone = await db.undoLastPayment(inv.id);
     out.undone = [undone.payments.map((p) => p.ref).join(), undone.history.map((h) => h.action + ' ' + (h.payment && h.payment.ref)).join(), calc.status(undone)];
     out.p3 = (await db.recordPayment(inv.id, { amountCents: 500, method: 'card', date: today })).payments.at(-1).ref;
+    out.gone = await refused(db.removePayment(inv.id, 'INV-0006-P2'));   // already removed: nothing written
 
     // Locked once paid: lines refused, due date / notes / phone fine. Unpaid: lines change and totals follow.
     out.locked = await refused(db.updateInvoice(inv.id, { lines: items(100) }));
@@ -227,6 +228,7 @@ test('invoices in the database: shared INV- numbers, down payment P1, payments, 
     out.voided = [calc.status(voided), voided.history.at(-1).action, voided.history.at(-1).paidCents];
     out.voidPay = await refused(db.recordPayment(inv.id, { amountCents: 100, method: 'cash', date: today }));
     out.voidUndo = await refused(db.undoLastPayment(inv.id));
+    out.voidRemove = await refused(db.removePayment(inv.id, 'INV-0006-P1'));
     out.receiptPay = await refused(db.recordPayment(1, { amountCents: 100, method: 'cash', date: today }));
 
     // One unbroken number series, and the old receipts still read as paid.
@@ -254,6 +256,7 @@ test('invoices in the database: shared INV- numbers, down payment P1, payments, 
   assert.deepEqual(r.afterTaps, [1, 0]);
   assert.deepEqual(r.undone, ['INV-0006-P1', 'payment-removed INV-0006-P2', 'partial']);
   assert.equal(r.p3, 'INV-0006-P3');
+  assert.match(r.gone, /not on this invoice/);
   assert.match(r.locked, /locked\. Void it and issue a new one/);
   assert.deepEqual(r.edited, ['2099-12-31', 'Pay at the shop', '+501 000-0009', 'edited']);
   assert.match(r.badDue, /due date can't be before the invoice date/);
@@ -261,6 +264,7 @@ test('invoices in the database: shared INV- numbers, down payment P1, payments, 
   assert.deepEqual(r.voided, ['void', 'voided', 10500]);
   assert.match(r.voidPay, /void/);
   assert.match(r.voidUndo, /void/);
+  assert.match(r.voidRemove, /void/);
   assert.match(r.receiptPay, /Invoice not found/);
   assert.deepEqual(r.numbers, ['INV-0001', 'INV-0002', 'INV-0003', 'INV-0004', 'INV-0005', 'INV-0006', 'INV-0007', 'INV-0008']);
   assert.equal(r.counter, 8);

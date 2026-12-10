@@ -44,9 +44,30 @@
     { id: 'transfer', label: 'Transfer' },
   ];
 
+  /**
+   * How an invoice payment (a down payment or a later one) can be made. A superset of PAYMENT_METHODS (receipts keep
+   * those three): the same ids, so every older payment stays valid, plus cheque, DigiWallet, E-Kyash and other.
+   */
+  const INVOICE_PAYMENT_METHODS = [
+    { id: 'cash', label: 'Cash' },
+    { id: 'card', label: 'Card' },
+    { id: 'transfer', label: 'Bank transfer' },
+    { id: 'cheque', label: 'Cheque' },
+    { id: 'digiwallet', label: 'DigiWallet' },
+    { id: 'ekyash', label: 'E-Kyash' },
+    { id: 'other', label: 'Other' },
+  ];
+
+  /** A receipt's payment method label (an invoice-only method, e.g. in the Daily summary drawer, gets its own). */
   function paymentLabel(id) {
-    const m = PAYMENT_METHODS.find((p) => p.id === id);
+    const m = PAYMENT_METHODS.find((p) => p.id === id) || INVOICE_PAYMENT_METHODS.find((p) => p.id === id);
     return m ? m.label : id;
+  }
+
+  /** An invoice payment's method label: "Bank transfer" for transfer, else as paymentLabel. */
+  function payLabel(id) {
+    const m = INVOICE_PAYMENT_METHODS.find((p) => p.id === id);
+    return m ? m.label : paymentLabel(id);
   }
 
   /** "2026-11-19T..." -> "19 Nov 2026" (day-first, unambiguous). */
@@ -296,7 +317,7 @@
     out.push('Payment received ' + p.ref + ' (' + formatDay(p.date) + ')');
     out.push('For invoice ' + inv.number + (inv.voided ? ' (VOID)' : ''));
     out.push('');
-    out.push('Amount paid: BZD ' + money.formatCents(p.amountCents) + ' (' + paymentLabel(p.method) + ')');
+    out.push('Amount paid: BZD ' + money.formatCents(p.amountCents) + ' (' + payLabel(p.method) + ')');
     out.push('Total paid to date: ' + money.formatCents(f.paidToDateCents) + ' of ' + money.formatCents(inv.totalCents));
     out.push('Balance remaining: ' + money.formatCents(f.balanceAfterCents) + (f.balanceAfterCents ? '' : ' (paid in full)'));
     if (showsGst(inv) && inv.business && inv.business.gstTin) out.push('GST TIN: ' + inv.business.gstTin);
@@ -324,7 +345,7 @@
     return String(r.number).replace(/[^\w.-]+/g, '_') + '.pdf';
   }
 
-  const api = { PAYMENT_METHODS, paymentLabel, formatDate, formatDay, formatDateTime,
+  const api = { PAYMENT_METHODS, INVOICE_PAYMENT_METHODS, paymentLabel, payLabel, formatDate, formatDay, formatDateTime,
     MAX_BACKDATE_DAYS, localDay, parseLocalDay, saleDayLimits, saleDayError, saleDateIso, isBackdated, saleDateText, enteredText, inEarlierMonth, monthName,
     buildReceipt, buildInvoice, withTotals, showsGst, gstUsed, summaryText, paymentText, whatsappNumber, whatsappUrl, pdfFileName };
 

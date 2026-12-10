@@ -799,6 +799,13 @@ a.rank-name:hover { text-decoration: underline; }
 .payment-end { display: flex; align-items: center; gap: 10px; flex: none; }
 .payment-end .btn { min-height: var(--tap); }
 .payment-share { flex: 1 0 100%; display: grid; gap: 8px; }
+/* Invoice payment methods (seven): two per row on phones, Other on its own row; four per row once there's room. */
+.segmented.pay-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.segmented.pay-methods label:last-of-type { grid-column: 1 / -1; }
+@media (min-width: 560px) {
+  .segmented.pay-methods { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .segmented.pay-methods label:last-of-type { grid-column: span 2; }
+}
 
 /* History: Receipts / Invoices switch (views/history.js, views/invoices.js) */
 .list-switch { margin-bottom: 12px; }
