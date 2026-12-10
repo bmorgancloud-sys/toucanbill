@@ -110,7 +110,7 @@ function assertOnlyGstAdded(before, after, value) {
   assert.deepEqual(after.rows.settings.filter((r) => r.key !== 'gstEnabled'), before.rows.settings, 'every old setting unchanged');
   assert.deepEqual(after.rows.settings.filter((r) => r.key === 'gstEnabled'), [{ key: 'gstEnabled', value }]);
   assert.deepEqual(harness.withoutAdded(after).local, before.local, 'localStorage unchanged except the release message key');
-  assert.equal(after.local['resibobz.lastReleaseShown'], 'list-filters-v1');
+  assert.equal(after.local['resibobz.lastReleaseShown'], 'statements-v1');
 }
 
 test('update from the live version with GST receipts: Charge GST comes out on, nothing stored changes', async () => {
@@ -124,7 +124,7 @@ test('update from the live version with GST receipts: Charge GST comes out on, n
     await db.putMany({ products: [{ name: 'Test Product B', unit: '', priceCents: 550, zeroRated: true }] });`);
   try {
     assertOnlyGstAdded(before, after, true);
-    assert.match(whatsNew, /Find any invoice quick, print di list!/, 'the what\'s-new toast showed after the update');
+    assert.match(whatsNew, /Sen yu customa dehn statement, easy!/, 'the what\'s-new toast showed after the update');
     const { evaluate, waitFor } = page;
     // New still charges GST, as before.
     await evaluate(`location.hash = '#/new'; true`);
