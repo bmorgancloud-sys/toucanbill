@@ -99,7 +99,7 @@ function file(extra = {}) {
 
 test('backup format 4: gstEnabled and gstOff travel with the file and are checked', () => {
   const f = file();
-  assert.equal(f.schemaVersion, 4);
+  assert.equal(f.schemaVersion, 5);
   assert.equal(f.settings.gstEnabled, false);
   const back = backup.parse(JSON.stringify(f));
   assert.equal(back.settings.gstEnabled, false);

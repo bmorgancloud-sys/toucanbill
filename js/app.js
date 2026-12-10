@@ -14,10 +14,10 @@
   // RELEASE_ID: a new value for each release. UPDATE_LINES[0]: that release's line, shown the first time (in the update
   // popup, and once as a toast after the update, js/update.js). The popup then picks any line at random.
   // "\n" is a line break. Every line must fit the update popup at 320px (the layout browser test checks).
-  const RELEASE_ID = 'list-filters-v1';
+  const RELEASE_ID = 'statements-v1';
   const UPDATE_LINES = [
+    '📒 Sen yu customa dehn statement, easy!\nTap ya',
     '🔎 Find any invoice quick, print di list!\nTap ya',
-    '📅 Forgot a sale? Now yu can back-date it!\nTap ya',
     '🦜 Di toucan bring sumting new! Tap ya',
     '🔥 Fresh like hot Johnny cake! Tap fi reload',
     '✨ Toucan Bill get ih glow-up! Tap ya',
@@ -41,6 +41,8 @@
     invoices:  { title: 'Invoices', nav: 'history' }, // the Invoices side of History
     quote:     { title: 'Quote', nav: 'quotes' },   // #/quote/<id>, #/quote/new, #/quote/<id>/edit
     summary:   { title: 'Daily summary', nav: 'history' }, // #/summary[/YYYY-MM-DD]
+    statement: { title: 'Statement', nav: 'customers' },   // #/statement/<customerId>[/send] (views/statement.js)
+    statements: { title: 'Statements', nav: 'customers' }, // who owes money (views/statements.js)
     welcome:   { title: 'Welcome' },                 // first run only (views/welcome.js); no tab, no bottom nav
   };
   const DEFAULT_TAB = 'new';

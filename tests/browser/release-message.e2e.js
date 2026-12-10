@@ -11,9 +11,9 @@ const harness = require('./harness.js');
 
 let page, evaluate, waitFor;
 const KEY = 'resibobz.lastReleaseShown';
-const RELEASE_ID = 'list-filters-v1';
-const RELEASE_LINE = '🔎 Find any invoice quick, print di list!\nTap ya';
-const PREVIOUS_LINE = '📅 Forgot a sale? Now yu can back-date it!\nTap ya';   // the last release's line (back-dating), now in the rotation
+const RELEASE_ID = 'statements-v1';
+const RELEASE_LINE = '📒 Sen yu customa dehn statement, easy!\nTap ya';
+const PREVIOUS_LINE = '🔎 Find any invoice quick, print di list!\nTap ya';   // the last release's line (list filters), now in the rotation
 
 const CAPTURE = `(() => {
   window.__problems = [];
@@ -55,9 +55,9 @@ test.after(async () => {
   if (page) await page.close();
 });
 
-test('the release constants: RELEASE_ID and seven lines, the first one the list-filters line, then the back-dating line', async () => {
+test('the release constants: RELEASE_ID and seven lines, the first one the statements line, then the list-filters line', async () => {
   assert.deepEqual(await evaluate('[appRelease.id, appRelease.lines.length, appRelease.lines[0]]'), [RELEASE_ID, 7, RELEASE_LINE]);
-  assert.equal(await evaluate('appRelease.lines[1]'), PREVIOUS_LINE, 'the back-dating line moves into the rotation');
+  assert.equal(await evaluate('appRelease.lines[1]'), PREVIOUS_LINE, 'the list-filters line moves into the rotation');
   assert.deepEqual(await evaluate('[...appUpdate.LINES]'), await evaluate('[...appRelease.lines]'));
 });
 

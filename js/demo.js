@@ -23,7 +23,7 @@
  *     Saturday, a little busier this month, about 45% walk-ins, cash/card/transfer, a few voided
  *   - a quote about every 3 days: converted (each with its receipt), cancelled, expired, and the newest open
  *   - six invoices (credit sales, js/calc.js), placed by days ago so every demo has each status: two paid (one
- *     with a down payment), one overdue and part paid, one overdue with nothing paid, one part paid and one unpaid
+ *     with a down payment), one overdue and part paid (a down payment and an E-Kyash part payment 3 days ago), one overdue with nothing paid, one part paid and one unpaid
  *     not yet due; all to regulars with phones, so Stats > Payments due and Owed to you are full. They are made
  *     after everything else, so the receipts and quotes above are the same as without them.
  */
@@ -96,7 +96,7 @@
   const INVOICE_PLAN = [
     { daysAgo: 26, customer: 'Test Company Ltd', dueIn: 14, down: 0.3, rest: { after: 10, method: 'transfer' } },   // paid
     { daysAgo: 20, customer: 'Test Customer B', dueIn: 14, down: 0, rest: { after: 7, method: 'cash' } },           // paid
-    { daysAgo: 24, customer: 'Test Company Ltd', dueIn: 14, down: 0.25 },   // overdue 10 days, part paid
+    { daysAgo: 24, customer: 'Test Company Ltd', dueIn: 14, down: 0.25, part: { after: 21, share: 0.25, method: 'ekyash' } },   // overdue 10 days, part paid (down payment + a part payment 3 days ago)
     { daysAgo: 17, customer: 'Test Customer D', dueIn: 7, down: 0 },        // overdue 10 days, nothing paid
     { daysAgo: 5, customer: 'Test Customer A', dueIn: 14, down: 0.5 },      // part paid, due in 9 days
     { daysAgo: 2, customer: 'Test Customer C', dueIn: 14, down: 0 },        // unpaid, due in 12 days
@@ -239,6 +239,11 @@
       if (p.down) {
         payments.push({ ref: '', date: filter.dayString(date), amountCents: Math.max(100, Math.round(inv.totalCents * p.down / 100) * 100),
           method: 'cash', note: 'Down payment', at: date.toISOString() });
+      }
+      if (p.part) {   // a later part payment (statements: a payment in "This month" on an older invoice)
+        const when = addDays(date, p.part.after, int(9, 17), int(0, 59), int(0, 59));
+        payments.push({ ref: '', date: filter.dayString(when), amountCents: Math.max(100, Math.round(inv.totalCents * p.part.share / 100) * 100),
+          method: p.part.method, note: '', at: when.toISOString() });
       }
       if (p.rest) {
         const when = addDays(date, p.rest.after, int(9, 17), int(0, 59), int(0, 59));

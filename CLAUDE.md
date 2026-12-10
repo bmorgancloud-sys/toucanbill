@@ -123,6 +123,7 @@ js/receipt.js       Receipt and invoice record builders, WhatsApp summary/link, 
 js/calc.js          Invoice and payment rules: paid, balance, status, overdue, payment checks, refs, edits, who owes (pure)
 js/quote.js         Quote record builder, computed status, default valid-until (pure, unit-tested)
 js/filter.js        History/Quotes search/date/status filters (statusOf option), count + total, backup reminder (pure, unit-tested)
+js/statement.js     Customer statement maths: period, matching, opening/lines/closing, overdue, aging, file name, WhatsApp text (pure)
 js/summary.js       Daily Summary maths: day bounds, totals, by payment method, by GST rate (pure, unit-tested)
 js/stats.js         Stats tab maths: getRange/previousRange/inRange, labels, money helpers (pure; tests/stats.cases.js)
 js/stats-ui.js      Stats tab pieces: empty state, remembered range picker, card
@@ -162,7 +163,7 @@ tools/server.js     Dev static server (Node built-ins, port 3000). Not loaded by
 ```
 
 Keep files small and single-purpose. Add new files under `js/` instead of growing `app.js`.
-Script load order in `index.html` matters: money, receipt, filter, calc, summary, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, logo, views, update, then app.
+Script load order in `index.html` matters: money, receipt, filter, calc, summary, statement, stats, quote, backup, db, ui, stats-ui, typeahead, autosave, editor, pdf, detail, demo, safety, logo, views, update, then app.
 
 ## Updates
 
@@ -180,8 +181,8 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
   shows `UPDATE_LINES[0]`, then a random line, never the same twice in a row. localStorage `resibobz.lastReleaseShown`
   holds the RELEASE_ID already shown (try/catch; blocked storage = always line 0; a `?update-preview` never marks it).
   A `\n` in a line is a real break: the headline has `white-space: pre-line`, set with `textContent` (never innerHTML),
-  1.125rem under 400px. Current release `list-filters-v1` (toucanbill-v53): line 0 "🔎 Find any invoice quick, print di
-  list!\nTap ya"; the back-dating line is line 1 in the rotation (the older invoices line was dropped, so seven lines).
+  1.125rem under 400px. Current release `statements-v1` (toucanbill-v58): line 0 "📒 Sen yu customa dehn statement,
+  easy!\nTap ya"; the list-filters line is line 1 in the rotation (the back-dating line was dropped, so seven lines).
   Each release also updates the release ID/line in release-message.e2e.js, update.e2e.js (the list) and gst-toggle.e2e.js.
   **What's new toast** (`appUpdate.whatsNew()`, called by app.js on start): the popup comes from the OLD version, so
   the first start on a new RELEASE_ID shows `UPDATE_LINES[0]` once as `.whats-new` at the top (tap or 6 s closes it)
@@ -232,7 +233,9 @@ New Receipt saves to `#/receipt/<id>/saved` (shows "Saved. View in History" once
 - Customer name/phone are free text on the receipt; saved customers/products are only suggestions,
   offered as type-ahead on New Receipt (and filled in from saved receipts, see Auto-save below). Picking a product fills description, price and zero-rated;
   picking a customer fills name, phone, TIN and address.
-- Payment methods: `cash`, `card`, `transfer`.
+- Payment methods: `cash`, `card`, `transfer` (receipts). Invoice payments (down payments and later ones) also take
+  `cheque`, `digiwallet`, `ekyash`, `other` (`receipt.INVOICE_PAYMENT_METHODS`, label via `receipt.payLabel`: transfer
+  reads "Bank transfer" there; `paymentLabel` stays "Transfer" for receipts). Seven chips, `.pay-methods` (2 per row on phones).
 - The detail screen shows a USD total at the fixed peg BZD 2 = USD 1 (`money.bzdToUsdCents`). Display only, never stored.
 - There is no per-receipt notes field; the detail screen shows the footer note snapshot as "Note".
 
@@ -326,7 +329,8 @@ then the day's receipts. A day with nothing counted shows "No receipts on this d
   `receiptId`, `receiptNumber`; receipts may carry `quoteId`, `quoteNumber`) and **3** (invoices: `receipts` may hold
   invoices, each checked with `calc.validateInvoice` plus payment refs `<number>-P<n>`; an invoice in a format 1/2 file
   is refused) and **4** (Charge GST: optional `settings.gstEnabled` boolean; records may carry `gstOff: true`; a file
-  without `gstEnabled` gets the one-time rule on import). Export writes 4. Format 1/2 records import unchanged and read
+  without `gstEnabled` gets the one-time rule on import) and **5** (statements: invoice payments may use cheque /
+  digiwallet / ekyash / other; a format 1-4 file with one of those is refused). Export writes 5. Format 1/2 records import unchanged and read
   as paid receipts. `settings.paymentInstructions` is optional in every format (a string when present).
 - **If you change the record shapes, bump `backup.SCHEMA_VERSION`**, keep reading the old version in
   `parse` (add it to `SUPPORTED_VERSIONS`, migrate on import), and add a test.
@@ -353,12 +357,13 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   Same INV- counter as receipts (`saveNewDocument('receipt', receipt.buildInvoice(...))`). No DB version bump.
 - **Old records have no `kind`:** they are receipts, paid in full (`calc.kindOf`). Never rewritten.
 - **Money in cents:** `balance = total − sum(payments)`, never negative. Each payment is > 0 and ≤ the balance (the down
-  payment ≤ the total), by cash/card/transfer, dated from the invoice date to today (`calc.validatePayment`, inline text).
+  payment ≤ the total), by any invoice payment method, dated from the invoice date to today (`calc.validatePayment`, inline text).
 - **Status is derived:** void → paid (balance 0) → overdue (balance > 0, today after the due date; due today is not
   overdue) → partial → unpaid.
 - **Payments are not sales:** refs `INV-0042-P1`, `-P2`… (never reused: an undone P2 makes the next one P3), no INV-
   number, no GST. The down payment is P1, numbered in the same transaction as the invoice.
-- **db.js:** `recordPayment`, `undoLastPayment` (last one only, logged in `history`), `updateInvoice` (due date, notes,
+- **db.js:** `recordPayment`, `removePayment(id, ref)` (any payment, logged in `history`; the ref is never reused;
+  `undoLastPayment` = the last one, kept for older code/tests), `updateInvoice` (due date, notes,
   phone any time; customer and lines only while unpaid), `voidReceipt` (logs `paidCents` on invoices). Each is one
   read-change-write transaction, so a double tap can't pay twice and a refusal writes nothing.
 - A customer name is required; a missing phone is only a warning (`calc.needsPhone`). Void invoices drop out of what
@@ -370,7 +375,7 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   phone warning, due date, notes, optional "Down payment today" (amount + method; blank or 0 = credit sale).
   `#/invoice/<id>` (views/invoice.js): status badge, total / paid / balance (+ balance in USD), Record payment (amount
   defaults to the balance; `calc.paymentProblem` puts each message under its field), payments with a per-payment
-  "Receipt" share panel, Undo last payment, Share PDF, Edit, Void ("$X was received on this invoice. Voiding won't
+  "Receipt" share panel and a Delete (confirmed, says the new balance), Share PDF, Edit, Void ("$X was received on this invoice. Voiding won't
   refund it."). `#/invoice/<id>/edit` (views/invoice-edit.js): the full editor while unpaid, else due date / notes / phone.
 - **PDFs:** the invoice is titled INVOICE (due date, Amount paid, large Balance due, the payments, PAYMENT INSTRUCTIONS
   from the `paymentInstructions` setting when filled in, notes; PAID watermark in green, VOID in red).
@@ -403,6 +408,34 @@ Built in steps 1-5 on branch `feature/invoices`, merged to main on 2026-11-28 (`
   Payment instructions** (`paymentInstructions`, up to 600 characters) goes on invoice PDFs and WhatsApp reminders. It
   is an optional setting (`db.OPTIONAL_SETTINGS`): `ensureDefaults` never writes it (an update writes nothing), and
   `replaceAll` carries it through an import when the file has it. `tests/browser/invoice-ui.e2e.js` covers Step 5 too.
+
+## Customer statements (branch feature/statements, toucanbill-v54+)
+
+- **Phase 1 (payments):** payments stay inside the invoice record (`payments[]`, no DB change). New invoice payment
+  methods, Delete on each payment (`calc.removePayment` / `db.removePayment`), backup format 5. See Invoices.
+- **Phase 2 (statement screen):** `#/statement/<customerId>` (`js/views/statement.js`, nav Customers), from the
+  **Statement** button on a saved customer's page. Range chips This month (1st to today, default) / Last month /
+  Custom (From/To), "Include receipts" (off). Maths in `js/statement.js` (pure, `tests/statement.test.js`):
+  `recordsFor` matches like "Owes $X" (phone first, then name; a name-only invoice joins the phone group that used
+  the name; records have no customer link). `build`: opening = invoices before `from` minus payments before
+  `from`; lines (invoice = charge, payment = credit incl. down payments, receipts as charge + "Paid at sale")
+  with a running balance; closing; overdue and aging (Current / 1–30 / 31–60 / 60+) **as of the period end**, from
+  each invoice's balance then (payments dated up to `to`); aging adds up to the closing balance. Void invoices and
+  quotes never count. Amounts show as `$` with "All amounts in BZ$"; no GST column. `empty` (no lines, nothing
+  owed) shows "All clear!". Test: `tests/browser/statement.e2e.js` (demo data: Test Company Ltd).
+- **Phase 3 (PDF + share):** `pdf.statementBlob(s)` / `buildStatement` (current business, logo, Letter/A4; header
+  as invoices without a GST TIN; STATEMENT with Generated / From / To; Statement for; Summary; Aging; Activity table
+  Date / Details / Charge / Payment / Balance with Opening and Closing rows; "All amounts in BZ$."). File
+  `statement.fileName(s)` = `Statement-<Name>-<YYYY-MM of the period end>.pdf`. Shared with `detail.sharePanel`
+  (rebuilt on every change); WhatsApp text `statement.text` goes to the customer's phone, or with no phone WhatsApp
+  asks who to send to. The PDF's en dash is one WinAnsi byte, so PDF text tests match "30 days)".
+- **Phase 4 (Statements list):** `#/statements` (`js/views/statements.js`, nav Customers), from a "Statements · N
+  customers owe $X" button at the top of Customers (only when someone owes). Rows = `calc.customerBalances` (most
+  overdue first): name, balance, "Oldest N days overdue" or "Not yet due · next due …", open invoices. **Send** opens
+  `#/statement/<id>/send` (This month, scrolled to Share PDF; `/send` is dropped from the address). A balance with no
+  saved customer (matched by `calc.balanceFor`) shows **Add to customers** instead: saves the name and phone from
+  the invoices, then opens the statement.
+- **Release:** `statements-v1`, toucanbill-v58.
 
 ## First-run welcome (branch feature/welcome, toucanbill-v51)
 

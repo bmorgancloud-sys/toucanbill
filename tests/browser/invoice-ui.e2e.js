@@ -229,7 +229,7 @@ test('the manual checks: credit invoice, $100 deposit on $300, pay $200 more -> 
     assert.ok(payPdf.includes(s), 'payment PDF has ' + s);
   }
   // Each payment row opens its own share panel.
-  await evaluate(`[...document.querySelectorAll('.payment-row .btn')][1].click(); true`);
+  await evaluate(`[...document.querySelectorAll('.payment-row .btn:not(.payment-delete)')][1].click(); true`);
   await waitFor(`[...document.querySelectorAll('.payment-share')][1].querySelector('button').textContent !== 'Preparing PDF…'`, 'payment receipt panel');
   assert.match(await evaluate(`[...document.querySelectorAll('.payment-share')][1].querySelector('a.btn-whatsapp').href`),
     /^https:\/\/wa\.me\/5010000001\?text=Test%20Store%0APayment%20received%20INV-0002-P2/);
@@ -237,35 +237,50 @@ test('the manual checks: credit invoice, $100 deposit on $300, pay $200 more -> 
   assert.deepEqual(await problems(), []);
 });
 
-test('undo the last payment (confirmed, kept in the history), then void with the "was received" warning', async () => {
+test('delete any payment (confirmed, kept in the history), pay by E-Kyash, then void with the "was received" warning', async () => {
   const id = await evaluate(`db.getAll('receipts').then((all) => all.find((r) => r.number === 'INV-0002').id)`);
   await go('#/invoice/' + id, `!!document.getElementById('payments')`);
-  await clickText('#payments button', 'Undo last payment');
+  assert.equal(await evaluate(`document.querySelectorAll('.payment-delete').length`), 2, 'every payment has a Delete');
+  assert.match(await text('#payments'), /Bank transfer/, 'transfer reads Bank transfer on invoice payments');
+  // Keep it: nothing changes.
+  await evaluate(`document.querySelector('.payment-delete').click(); true`);
   await waitFor(`!!document.querySelector('dialog[open]')`, 'confirm');
-  assert.match(await text('dialog[open] p'), /^Remove payment INV-0002-P2 \(\$200\.00 by Transfer, \d\d \w{3} \d{4}\)\? Use this to fix a mistake\./);
-  await clickText('dialog[open] button', 'Remove payment');
-  await waitFor(`/Part paid/.test(document.querySelector('.summary-head').textContent) && !!document.getElementById('record-payment')`, 'undone');
+  await clickText('dialog[open] button', 'Keep it');
+  await waitFor(`!document.querySelector('dialog[open]')`, 'closed');
+  assert.equal(await evaluate(`db.get('receipts', ${id}).then((r) => r.payments.length)`), 2);
+  // Delete the down payment (P1, not the last one).
+  await evaluate(`document.querySelector('.payment-delete').click(); true`);
+  await waitFor(`!!document.querySelector('dialog[open]')`, 'confirm');
+  assert.match(await text('dialog[open] p'), /^Delete payment INV-0002-P1 \(\$100\.00 by Cash, \d\d \w{3} \d{4}\)\? Use this to fix a mistake\. The balance due goes back to \$100\.00\./);
+  await clickText('dialog[open] button', 'Delete payment');
+  await waitFor(`/Part paid/.test(document.querySelector('.summary-head').textContent) && !!document.getElementById('record-payment')`, 'deleted');
   const undone = await evaluate(`db.get('receipts', ${id})`);
-  assert.deepEqual(undone.payments.map((p) => p.ref), ['INV-0002-P1']);
-  assert.deepEqual(undone.history.map((h) => [h.action, h.payment.ref]), [['payment-removed', 'INV-0002-P2']]);
+  assert.deepEqual(undone.payments.map((p) => p.ref), ['INV-0002-P2']);
+  assert.deepEqual(undone.history.map((h) => [h.action, h.payment.ref]), [['payment-removed', 'INV-0002-P1']]);
+  assert.match(await text('.totals'), /Paid\$200\.00Balance due\$100\.00/);
 
-  // The next payment is P3 (P2 is never reused).
+  // The next payment is P3 (P1 is never reused), by E-Kyash: seven methods.
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#record-payment .pay-methods label')].map((l) => l.textContent)`),
+    ['Cash', 'Card', 'Bank transfer', 'Cheque', 'DigiWallet', 'E-Kyash', 'Other']);
   await type('Amount ($)', '50', '#record-payment');
+  await evaluate(`document.querySelector('label[for="record-ekyash"]').click(); true`);
   await evaluate(`document.querySelector('#record-payment button[type=submit]').click(); true`);
   await waitFor(`/Payment INV-0002-P3 saved/.test((document.querySelector('.notice-ok') || {}).textContent || '')`, 'P3');
+  assert.equal(await evaluate(`db.get('receipts', ${id}).then((r) => r.payments.at(-1).method)`), 'ekyash');
+  assert.match(await text('#payments'), /E-Kyash/);
 
-  // Void with $150 received: the warning says so, a reason is required.
+  // Void with $250 received: the warning says so, a reason is required.
   await clickText('.form-actions button', 'Void invoice');
   await waitFor(`!!document.querySelector('dialog[open]')`, 'void dialog');
-  assert.match(await text('dialog[open] p'), /^\$150\.00 was received on this invoice\. Voiding won't refund it\. Void invoice INV-0002\?/);
+  assert.match(await text('dialog[open] p'), /^\$250\.00 was received on this invoice\. Voiding won't refund it\. Void invoice INV-0002\?/);
   await evaluate(`document.querySelector('dialog[open] .dialog-input').value = 'Wrong customer'; true`);
   await clickText('dialog[open] button', 'Void invoice');
   await waitFor(`/VOID/.test(document.querySelector('.summary-head').textContent)`, 'voided');
-  assert.match(await text('.notice-danger'), /Voided .*Reason: Wrong customer.*\$150\.00 had been received on it; voiding did not refund it\./);
+  assert.match(await text('.notice-danger'), /Voided .*Reason: Wrong customer.*\$250\.00 had been received on it; voiding did not refund it\./);
   assert.equal(await evaluate(`!!document.getElementById('record-payment')`), false, 'no payments on a void invoice');
-  assert.equal(await evaluate(`[...document.querySelectorAll('button, a.btn')].some((b) => /Undo last payment|Void invoice|Edit invoice|Change due date/.test(b.textContent))`), false);
+  assert.equal(await evaluate(`[...document.querySelectorAll('button, a.btn')].some((b) => /^Delete$|Void invoice|Edit invoice|Change due date/.test(b.textContent))`), false);
   const voided = await evaluate(`db.get('receipts', ${id})`);
-  assert.deepEqual(voided.history.at(-1), { at: voided.voidedAt, action: 'voided', reason: 'Wrong customer', paidCents: 15000 });
+  assert.deepEqual(voided.history.at(-1), { at: voided.voidedAt, action: 'voided', reason: 'Wrong customer', paidCents: 25000 });
   assert.ok((await pdfText(`pdf.documentBlob(${JSON.stringify(voided)})`)).includes('(VOID)'), 'VOID watermark');
   assert.deepEqual(await problems(), []);
 });

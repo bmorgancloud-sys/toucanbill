@@ -139,10 +139,10 @@ test('daily summary: an empty day, or a day with only void receipts, counts noth
 });
 
 test('daily summary: an unknown payment method gets its own row, so the breakdown still adds up', () => {
-  const odd = sale(at(20, 15), 'cheque', [line('Gift', 1, 1000)]);
+  const odd = sale(at(20, 15), 'barter', [line('Gift', 1, 1000)]);
   const s = summary.daily([...ALL, odd], '2026-11-20');
   assert.equal(s.totalCents, 8540 + 1125);
-  assert.deepEqual(s.byPayment.at(-1), { id: 'cheque', label: 'cheque', count: 1, totalCents: 1125 });
+  assert.deepEqual(s.byPayment.at(-1), { id: 'barter', label: 'barter', count: 1, totalCents: 1125 });
   assert.equal(s.byPayment.reduce((n, p) => n + p.totalCents, 0), s.totalCents);
 });
 

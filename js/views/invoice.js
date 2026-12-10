@@ -3,8 +3,8 @@
  * New Invoice lands on #/invoice/<id>/saved; #/invoice/<id>/edit is the invoice editor (views/invoice-edit.js).
  *
  * Status badge, total / paid / balance (the balance in USD too), Record payment (amount defaults to the balance,
- * inline errors), the payments (each with its own "Payment received" PDF), Undo last payment (confirmed; kept in
- * the invoice's history), Share / Download PDF, Edit, and Void (confirmed, saying what was received).
+ * inline errors), the payments (each with its own "Payment received" PDF and a Delete, confirmed; a deleted
+ * payment is kept in the invoice's history and its reference is never reused), Share / Download PDF, Edit, and Void (confirmed, saying what was received).
  * Every change goes through db.js in one transaction; the screen then redraws from the saved record.
  */
 (function () {
@@ -68,7 +68,27 @@
     });
   }
 
-  /** The payments, each with a Receipt button, and Undo last payment. */
+  /** Ask, then take payment p off the invoice (db.removePayment); redraw after. */
+  async function deletePayment(inv, p, btn, redraw) {
+    const after = calc.balance(inv) + p.amountCents;
+    const ok = await ui.confirm('Delete payment ' + p.ref + ' (' + fmt(p.amountCents) + ' by ' + receipt.payLabel(p.method)
+      + ', ' + receipt.formatDay(p.date) + ')? Use this to fix a mistake. The balance due goes back to ' + fmt(after)
+      + ". It is kept in the invoice's history, and its reference is not used again.",
+      { okText: 'Delete payment', cancelText: 'Keep it', danger: true });
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await db.removePayment(inv.id, p.ref);
+    } catch (err) {
+      safety.notSaved(err);
+      btn.disabled = false;
+      return;
+    }
+    toast('Payment ' + p.ref + ' deleted');
+    redraw();
+  }
+
+  /** The payments, each with a Receipt button and (unless void) a Delete button. */
   function paymentsCard(inv, redraw) {
     const openers = new Map();   // ref -> opens that payment's share panel
     const rows = (inv.payments || []).map((p) => {
@@ -87,41 +107,22 @@
         open();
       });
       openers.set(p.ref, open);
+      let del = null;
+      if (!inv.voided) {
+        del = h('button', { type: 'button', class: 'btn btn-small btn-danger-outline payment-delete', 'aria-label': 'Delete payment ' + p.ref }, 'Delete');
+        del.addEventListener('click', () => deletePayment(inv, p, del, redraw));
+      }
       return h('li', { class: 'payment-row' },
         h('span', { class: 'payment-main' },
           h('span', { class: 'payment-ref' }, p.ref),
-          h('span', { class: 'list-sub' }, [receipt.formatDay(p.date), receipt.paymentLabel(p.method), p.note].filter(Boolean).join(' · '))),
-        h('span', { class: 'payment-end' }, h('span', { class: 'list-amount' }, fmt(p.amountCents)), btn),
+          h('span', { class: 'list-sub' }, [receipt.formatDay(p.date), receipt.payLabel(p.method), p.note].filter(Boolean).join(' · '))),
+        h('span', { class: 'payment-end' }, h('span', { class: 'list-amount' }, fmt(p.amountCents)), btn, del),
         slot);
     });
 
-    let undoBtn = null;
-    const list = inv.payments || [];
-    const last = list[list.length - 1];
-    if (last && !inv.voided) {
-      undoBtn = h('button', { type: 'button', class: 'btn btn-danger-outline btn-block' }, 'Undo last payment');
-      undoBtn.addEventListener('click', async () => {
-        const ok = await ui.confirm('Remove payment ' + last.ref + ' (' + fmt(last.amountCents) + ' by ' + receipt.paymentLabel(last.method)
-          + ', ' + receipt.formatDay(last.date) + ')? Use this to fix a mistake. It is kept in the invoice\'s history, and '
-          + 'its reference is not used again.', { okText: 'Remove payment', cancelText: 'Keep it', danger: true });
-        if (!ok) return;
-        undoBtn.disabled = true;
-        try {
-          await db.undoLastPayment(inv.id);
-        } catch (err) {
-          safety.notSaved(err);
-          undoBtn.disabled = false;
-          return;
-        }
-        toast('Payment ' + last.ref + ' removed');
-        redraw();
-      });
-    }
-
     const card = h('section', { class: 'card', id: 'payments' },
       h('h2', null, 'Payments'),
-      rows.length ? h('ul', { class: 'payment-list' }, rows) : h('p', { class: 'list-summary' }, 'No payments yet.'),
-      undoBtn);
+      rows.length ? h('ul', { class: 'payment-list' }, rows) : h('p', { class: 'list-summary' }, 'No payments yet.'));
     return { card, open: (ref) => { const o = openers.get(ref); if (o) o(); } };
   }
 
@@ -133,9 +134,9 @@
     const today = limits.max;
     const amount = h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: money.centsToInput(owed), maxlength: 14, autocomplete: 'off' });
     let method = 'cash';
-    const methods = h('fieldset', { class: 'segmented' },
+    const methods = h('fieldset', { class: 'segmented pay-methods' },
       h('legend', null, 'Paid by'),
-      receipt.PAYMENT_METHODS.map((m) => [
+      receipt.INVOICE_PAYMENT_METHODS.map((m) => [
         h('input', { type: 'radio', name: 'record-method', id: 'record-' + m.id, value: m.id, checked: m.id === method,
           onchange: () => { method = m.id; } }),
         h('label', { for: 'record-' + m.id }, m.label),

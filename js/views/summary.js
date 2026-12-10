@@ -99,7 +99,7 @@
             h('span', { class: 'list-sub' }, (p.invoice.customer && p.invoice.customer.name) || 'Customer')),
           h('span', { class: 'list-end' },
             h('span', { class: 'list-amount' }, fmt(p.amountCents)),
-            h('span', { class: 'list-sub' }, receipt.paymentLabel(p.method))))))));
+            h('span', { class: 'list-sub' }, receipt.payLabel(p.method))))))));
   }
 
   function voidNote(s) {

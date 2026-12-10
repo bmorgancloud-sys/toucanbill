@@ -86,7 +86,7 @@ test('no console errors or warnings on any screen (with 2,000 receipts)', async 
 for (const width of [768, 1280]) {
   test(`main screens fit ${width}px; Stats uses two columns`, async () => {
     await page.setWidth(width);
-    for (const hash of ['#/stats', '#/history', '#/quotes', '#/new', '#/settings']) {
+    for (const hash of ['#/stats', '#/history', '#/quotes', '#/new', '#/settings', '#/customers']) {
       await visit(hash);
       const m = await evaluate(`({ inner: innerWidth, scroll: document.documentElement.scrollWidth })`);
       assert.ok(m.inner === width && m.scroll <= width, `${hash} at ${width}px: ${m.scroll}px wide`);

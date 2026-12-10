@@ -147,7 +147,7 @@ test('Daily summary: sales - on credit + payments received = money in, by method
   assert.equal(lists[0].rows.filter((r) => /Invoice · on credit/.test(r)).length, 1, "M's invoice");
   assert.equal(lists[0].rows.filter((r) => /Invoice · \$150\.00 paid/.test(r)).length, 1, "D's invoice: $100 down + $50");
   assert.equal(lists[1].title, 'Payments received on earlier invoices');
-  assert.deepEqual(lists[1].rows.map((r) => r.replace(/INV-\d{4}-P1/, 'REF')), ['REF Test Customer A $60.00 Transfer']);
+  assert.deepEqual(lists[1].rows.map((r) => r.replace(/INV-\d{4}-P1/, 'REF')), ['REF Test Customer A $60.00 Bank transfer']);
 
   // The PDF and the WhatsApp text carry the same figures.
   const pdfText = await evaluate(`(async () => { const s = summary.daily(await db.getAll('receipts'), ${JSON.stringify(today)});

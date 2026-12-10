@@ -352,6 +352,9 @@
   /** Take off invoice `id`'s most recent payment; it stays in the invoice's history (calc.removeLastPayment). */
   const undoLastPayment = (id, now = new Date()) => changeInvoice(id, (inv) => calc.removeLastPayment(inv, now));
 
+  /** Take payment `ref` off invoice `id` (any one); it stays in the invoice's history (calc.removePayment). */
+  const removePayment = (id, ref, now = new Date()) => changeInvoice(id, (inv) => calc.removePayment(inv, ref, now));
+
   /** Change invoice `id`: due date, notes and phone any time; customer and lines only while unpaid (calc.editInvoice). */
   const updateInvoice = (id, changes, now = new Date()) => changeInvoice(id, (inv) => calc.editInvoice(inv, changes, now));
 
@@ -543,7 +546,7 @@
     getSetting, setSetting, setSettings, getSettings, ensureDefaults,
     nextNumber, saveNewDocument,
     voidReceipt,
-    recordPayment, undoLastPayment, updateInvoice,
+    recordPayment, undoLastPayment, removePayment, updateInvoice,
     updateQuote, cancelQuote, saveConvertedReceipt,
     dumpAll, replaceAll,
   };

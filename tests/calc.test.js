@@ -76,7 +76,7 @@ test('a payment must be more than 0 and no more than the balance; the down payme
   for (const bad of [0, -500, 12.5, '100', null, undefined]) {
     assert.equal(calc.validatePayment(inv, pay(bad), NOW), 'Enter an amount more than $0.00.', String(bad));
   }
-  assert.equal(calc.validatePayment(inv, pay(100, { method: 'cheque' }), NOW), 'Choose how it was paid.');
+  assert.equal(calc.validatePayment(inv, pay(100, { method: 'bitcoin' }), NOW), 'Choose how it was paid.');
   assert.equal(calc.validatePayment(inv, pay(100, { method: undefined }), NOW), 'Choose how it was paid.');
   for (const m of ['cash', 'card', 'transfer']) assert.equal(calc.validatePayment(inv, pay(100, { method: m }), NOW), null);
   assert.equal(calc.validatePayment(inv, pay(100, { date: '' }), NOW), 'Enter the date it was paid.');
@@ -130,7 +130,7 @@ test('an invoice needs a customer name (a missing phone is only a warning) and p
   assert.equal(calc.validateInvoice(invoice({ due: '2026-11-01' })), "The due date can't be before the invoice date.");
   assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 30001, method: 'cash' } })), 'The payments add up to more than the invoice total.');
   assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 0, method: 'cash' } })), 'A payment must be more than $0.00.');
-  assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 100, method: '' } })), 'A payment has no valid method (cash, card or transfer).');
+  assert.equal(calc.validateInvoice(invoice({ down: { amountCents: 100, method: '' } })), 'A payment has no valid method (cash, card, transfer, cheque, digiwallet, ekyash, other).');
   const two = calc.addPayment(invoice(), pay(100), NOW);
   assert.equal(calc.validateInvoice({ ...two, payments: [two.payments[0], two.payments[0]] }), 'Two payments share the reference INV-0042-P1.');
   assert.equal(calc.validateInvoice({ ...two, payments: [{ ...two.payments[0], date: '2026-11-01' }] }), 'A payment is dated before the invoice.');
@@ -168,6 +168,51 @@ test('undo removes only the most recent payment and logs it in the history', () 
   assert.equal(calc.status(none, NOW), 'unpaid');
   assert.throws(() => calc.removeLastPayment(none, later), /Not saved: this invoice has no payments to remove/);
   assert.throws(() => calc.removeLastPayment({ ...inv, voided: true }, later), /void/);
+});
+
+test('any payment can be deleted: logged in the history, balance and status recomputed, ref never reused', () => {
+  const later = new Date(2026, 10, 28, 16, 0);
+  let inv = invoice({ down: { amountCents: 5000, method: 'cash' } });                  // P1 down payment
+  inv = calc.addPayment(inv, pay(10000, { method: 'cheque' }), NOW);                  // P2
+  inv = calc.addPayment(inv, pay(15000, { method: 'ekyash' }), NOW);                  // P3: paid in full
+  assert.equal(calc.status(inv, NOW), 'paid');
+  const before = deepFreeze(inv);
+  const out = calc.removePayment(before, 'INV-0042-P2', later);
+  assert.deepEqual(out.payments.map((p) => p.ref), ['INV-0042-P1', 'INV-0042-P3']);
+  assert.deepEqual(out.history, [{ at: later.toISOString(), action: 'payment-removed', payment: before.payments[1] }]);
+  assert.equal(calc.balance(out), 10000);
+  assert.equal(calc.status(out, NOW), 'partial');
+  assert.equal(calc.nextPaymentRef(out), 'INV-0042-P4');
+  assert.equal(calc.paymentFigures(out, 'INV-0042-P3').paidToDateCents, 20000, 'later receipts recount without it');
+  const noDown = calc.removePayment(out, 'INV-0042-P1', later);
+  assert.deepEqual(noDown.payments.map((p) => p.ref), ['INV-0042-P3'], 'the down payment can go too');
+  assert.equal(calc.validateInvoice(noDown), null);
+  assert.throws(() => calc.removePayment(out, 'INV-0042-P2', later), /Not saved: that payment is not on this invoice/);
+  assert.throws(() => calc.removePayment({ ...inv, voided: true }, 'INV-0042-P1', later), /void/);
+  assert.throws(() => calc.removePayment(invoice(), 'INV-0042-P1', later), /no payments to remove/);
+});
+
+test('invoice payments take the new methods; receipts keep cash, card and transfer', () => {
+  for (const method of ['cash', 'card', 'transfer', 'cheque', 'digiwallet', 'ekyash', 'other']) {
+    const inv = calc.addPayment(invoice(), pay(100, { method }), NOW);
+    assert.equal(inv.payments[0].method, method);
+    assert.equal(calc.validateInvoice(inv), null);
+  }
+  assert.equal(calc.validatePayment(invoice(), pay(100, { method: 'bitcoin' }), NOW), 'Choose how it was paid.');
+  assert.deepEqual(receipt.PAYMENT_METHODS.map((m) => m.id), ['cash', 'card', 'transfer']);
+  assert.equal(receipt.payLabel('transfer'), 'Bank transfer');
+  assert.equal(receipt.paymentLabel('transfer'), 'Transfer', 'receipts still say Transfer');
+  assert.equal(receipt.payLabel('ekyash'), 'E-Kyash');
+  assert.equal(receipt.paymentLabel('digiwallet'), 'DigiWallet');
+  const down = invoice({ down: { amountCents: 1000, method: 'digiwallet' } });
+  assert.equal(calc.validateInvoice(down), null, 'a down payment can use them too');
+  // Daily summary: a new method gets its own drawer row after cash, card and transfer; still not a sale.
+  const paid = calc.addPayment(invoice({ date: at(20), due: '2026-12-04' }), pay(2500, { method: 'cheque' }), NOW);
+  const d = summary.drawer([paid], { from: new Date(2026, 10, 28), to: new Date(2026, 10, 29) });
+  assert.deepEqual(d.byMethod.map((m) => m.label), ['Cash', 'Card', 'Transfer', 'Cheque']);
+  assert.equal(d.byMethod[3].totalCents, 2500);
+  assert.equal(d.salesCents, 0, 'a payment is not a sale');
+  assert.equal(d.receivedCents, 2500);
 });
 
 test('once anything is paid, items, total and customer are locked; due date, notes and phone stay editable', () => {
