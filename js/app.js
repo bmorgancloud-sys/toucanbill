@@ -10,21 +10,25 @@
 (function () {
   'use strict';
 
-  // ---- Release message: change these two each release ----
-  // RELEASE_ID: a new value for each release. UPDATE_LINES[0]: that release's line, shown the first time (in the update
-  // popup, and once as a toast after the update, js/update.js). The popup then picks any line at random.
-  // "\n" is a line break. Every line must fit the update popup at 320px (the layout browser test checks).
-  const RELEASE_ID = 'statements-v1';
-  const UPDATE_LINES = [
-    '📒 Sen yu customa dehn statement, easy!\nTap ya',
-    '🔎 Find any invoice quick, print di list!\nTap ya',
-    '🦜 Di toucan bring sumting new! Tap ya',
-    '🔥 Fresh like hot Johnny cake! Tap fi reload',
-    '✨ Toucan Bill get ih glow-up! Tap ya',
-    '🛠️ Wi fix up lee bit. Tap fi reload',
-    '😌 No worry, yu receipts safe. Tap fi update',
-  ];
-  window.appRelease = Object.freeze({ id: RELEASE_ID, lines: Object.freeze(UPDATE_LINES.slice()) });
+  // ---- Release message: change "id" and lines[0] each release ----
+  // id: a new value for each release. lines[0]: that release's line. The update popup shows it the first time: the
+  // phone's current version reads this block from the NEW version's downloaded app.js (js/update.js, readRelease),
+  // so the popup that offers an update carries that update's message. The popup then picks any line at random.
+  // Keep it valid JSON between the two markers (double quotes; "\n" is a line break). Every line must fit the update
+  // popup at 320px (the layout browser test checks).
+  const RELEASE = /* release-json */ {
+    "id": "statements-v1",
+    "lines": [
+      "📒 Sen yu customa dehn statement, easy!\nTap ya",
+      "🔎 Find any invoice quick, print di list!\nTap ya",
+      "🦜 Di toucan bring sumting new! Tap ya",
+      "🔥 Fresh like hot Johnny cake! Tap fi reload",
+      "✨ Toucan Bill get ih glow-up! Tap ya",
+      "🛠️ Wi fix up lee bit. Tap fi reload",
+      "😌 No worry, yu receipts safe. Tap fi update"
+    ]
+  } /* end-release-json */;
+  window.appRelease = Object.freeze({ id: RELEASE.id, lines: Object.freeze(RELEASE.lines.slice()) });
 
   window.Views = window.Views || {};
 
@@ -154,7 +158,6 @@
     if (!location.hash) history.replaceState(null, '', '#/' + DEFAULT_TAB);
     navigate();
 
-    appUpdate.whatsNew();   // once per release, never on a brand-new install
     appUpdate.register();
   }
 

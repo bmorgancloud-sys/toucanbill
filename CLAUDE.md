@@ -176,18 +176,25 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
   over unsaved typing, another dialog, or a just-saved document (`#/…/saved`, about to be shared); otherwise at
   the next calm navigation (`appUpdate.onNavigate()`, called by the router). Once it has opened (any way), Later
   means later for that page load. Settings > "Check for updates" opens it straight away.
-- **Release message** (from v46): `RELEASE_ID` and `UPDATE_LINES` sit together at the top of `js/app.js`
-  (`window.appRelease`). **Each release: change RELEASE_ID and UPDATE_LINES[0] only.** The first popup of a release
-  shows `UPDATE_LINES[0]`, then a random line, never the same twice in a row. localStorage `resibobz.lastReleaseShown`
-  holds the RELEASE_ID already shown (try/catch; blocked storage = always line 0; a `?update-preview` never marks it).
+- **Release message** (from v46; read from the new version from v59): the release block sits at the top of
+  `js/app.js` as JSON between `/* release-json */` and `/* end-release-json */` (`{ "id", "lines" }`, double quotes,
+  `window.appRelease`). **Each release: change "id" and lines[0] only, and keep it valid JSON.** The popup is drawn by
+  the version the phone runs, but its headline comes from the version WAITING to install: `update.js` `readRelease`
+  asks the waiting worker its CACHE_VERSION (GET_VERSION), reads that cache's `js/app.js` and `parseRelease`s the
+  block (`appUpdate.RELEASE` / `LINES`). So the first popup of an update shows that update's lines[0], then a random
+  line, never the same twice in a row. While it reads (at most 3 s) the popup doesn't open by itself; then only if the
+  screen hasn't changed, else at the next calm navigation. Unreadable (old worker, damaged block): this version's own
+  lines. **There is no second "what's new" toast** (removed in v59; the user wanted the popup alone to carry it).
+  localStorage `resibobz.lastReleaseShown` holds the release id already shown in a popup (try/catch; blocked storage =
+  always line 0; a `?update-preview` never marks it); starting the app marks nothing.
   A `\n` in a line is a real break: the headline has `white-space: pre-line`, set with `textContent` (never innerHTML),
-  1.125rem under 400px. Current release `statements-v1` (toucanbill-v58): line 0 "📒 Sen yu customa dehn statement,
+  1.125rem under 400px. Current release `statements-v1`: line 0 "📒 Sen yu customa dehn statement,
   easy!\nTap ya"; the list-filters line is line 1 in the rotation (the back-dating line was dropped, so seven lines).
-  Each release also updates the release ID/line in release-message.e2e.js, update.e2e.js (the list) and gst-toggle.e2e.js.
-  **What's new toast** (`appUpdate.whatsNew()`, called by app.js on start): the popup comes from the OLD version, so
-  the first start on a new RELEASE_ID shows `UPDATE_LINES[0]` once as `.whats-new` at the top (tap or 6 s closes it)
-  and marks it seen. A phone with no receipts, invoices or quotes (a brand-new install) gets no toast, only the mark.
-  Blocked storage: no toast. `tests/browser/release-message.e2e.js` covers both.
+  Each release also updates the release ID/line in release-message.e2e.js and update.e2e.js (the list). Phones on v58
+  or older still run the old popup code for the update to v59: its popup shows their own version's line, and v59
+  shows no toast after it.
+  `tests/browser/release-message.e2e.js` serves a different release block with `server.rewrite` (harness.js) to
+  check the popup shows the waiting version's line.
 - **A white "Update" chip** (`.update-chip`, toucan + "Update") in the header, until the update is done. Later, a tap
   outside or Back close the popup and keep the chip; the chip opens it again. 48px tap target, header height unchanged.
 - Animations (pop-in, hop, twinkle, chip glow) are off under `prefers-reduced-motion`. No `<dialog>` support (iOS

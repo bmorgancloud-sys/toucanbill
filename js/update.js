@@ -25,8 +25,11 @@
  * Checks: on load, whenever the app comes back to the foreground (iOS resumes installed apps
  * without reloading), every 30 minutes while visible, and from Settings > "Check for updates".
  *
- * What's new: the popup is drawn by the version a phone is running, so the release line also shows once as a toast at
- * the top right after the app starts on a new release (whatsNew, called by app.js), never on a brand-new install.
+ * The update's own message: the popup is drawn by the version the phone is running, but its headline comes from the
+ * version waiting to install. readRelease() asks the waiting worker for its CACHE_VERSION, reads that version's
+ * js/app.js from its (already downloaded) cache and takes the release block between the release-json markers. So the
+ * first popup of an update shows that update's lines[0]. If it can't be read (an older worker, a damaged file, slow
+ * storage), the popup uses this version's own lines. There is no second "what's new" toast after the update.
  *
  * Preview: opening the app with ?update-preview (or calling appUpdate.preview()) shows the popup and the chip with
  * no update, to look at them on a phone; "Update now" then only says it was a preview.
@@ -44,8 +47,10 @@
   // belong to: edited each release at the top of app.js (window.appRelease = { id, lines }).
   // localStorage: the RELEASE_ID whose line this phone has seen (in the popup or the what's-new toast).
   const RELEASE_KEY = 'resibobz.lastReleaseShown';
-  const WHATS_NEW_MS = 6000;
-  const release = () => window.appRelease;
+  const READ_RELEASE_MS = 3000;   // how long the popup waits for the waiting version's message before using its own
+  let incoming = null;             // { id, lines } of the version waiting to install, once read
+  let reading = false;             // reading it now: the popup doesn't open by itself until done
+  const release = () => incoming || window.appRelease;
 
   let updateReady = false;   // a new worker controls this page, which still runs the old code
   let accepted = false;      // the user tapped "Update now" in this tab
@@ -108,27 +113,40 @@
     return lines[i];
   }
 
-  /**
-   * Once per release, when the app starts on it: the release line as a toast at the top (a tap or 6 seconds closes
-   * it), as the popup that brought the update came from the old version. A brand-new install (no receipts, invoices
-   * or quotes) gets no toast; its release is just marked as seen. Blocked localStorage: no toast (it can't remember).
-   */
-  async function whatsNew() {
-    const seen = seenRelease();
-    if (seen === null || seen === release().id) return;
-    let hasDocs = false;
+  /** The release block of an app.js source ({ id, lines }), or null if it isn't there or isn't valid. */
+  function parseRelease(src) {
+    const m = /\/\*\s*release-json\s*\*\/([\s\S]*?)\/\*\s*end-release-json\s*\*\//.exec(String(src || ''));
+    if (!m) return null;
     try {
-      const [receipts, quotes] = await Promise.all([db.count('receipts'), db.count('quotes')]);
-      hasDocs = receipts + quotes > 0;
-    } catch (e) { return; }   // storage unavailable: try again next start
-    markSeen();
-    if (!hasDocs) return;
-    const toast = h('div', { class: 'whats-new', role: 'status', 'aria-live': 'polite' });
-    toast.textContent = release().lines[0];   // fixed text from app.js; the \n shows as a line break (white-space: pre-line)
-    const close = () => toast.remove();
-    toast.addEventListener('click', close);
-    setTimeout(close, WHATS_NEW_MS);
-    document.body.append(toast);
+      const r = JSON.parse(m[1]);
+      const ok = r && typeof r.id === 'string' && r.id && Array.isArray(r.lines) && r.lines.length
+        && r.lines.every((l) => typeof l === 'string' && l.trim() && l.length <= 200);
+      return ok ? { id: r.id, lines: r.lines.slice() } : null;
+    } catch (e) { return null; }
+  }
+
+  /** CACHE_VERSION of service worker `sw` (any state), or '' after 2 seconds without an answer. */
+  function askVersion(sw) {
+    return new Promise((resolve) => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = (e) => resolve(String(e.data || ''));
+      setTimeout(() => resolve(''), 2000);
+      try { sw.postMessage({ type: 'GET_VERSION' }, [ch.port2]); } catch (e) { resolve(''); }
+    });
+  }
+
+  /**
+   * The release ({ id, lines }) of the version that `worker` (waiting to install) will run: its js/app.js, read from
+   * its own cache. null when it can't be read; never throws.
+   */
+  async function readRelease(worker) {
+    try {
+      const name = await askVersion(worker);
+      if (!name || !window.caches) return null;
+      const cache = await caches.open(name);
+      const res = await cache.match(new URL('js/app.js', location.href).href, { ignoreSearch: true });
+      return res ? parseRelease(await res.text()) : null;
+    } catch (e) { return null; }
   }
 
   function buildPopup() {
@@ -184,7 +202,7 @@
 
   /** The popup opens by itself once per page load, at a calm moment. */
   function offerPopup() {
-    if (offered || !chip || chip.hidden || !calm()) return;
+    if (offered || reading || !chip || chip.hidden || !calm()) return;
     openPopup();
   }
 
@@ -193,11 +211,28 @@
    * `worker` is the installed worker waiting to take over (null in a preview).
    */
   function showPrompt(worker, { open = false } = {}) {
+    const fresh = worker && worker !== waiting;
     waiting = worker;
     isPreview = !worker;
     showChip();
-    if (open) openPopup();
-    else offerPopup();
+    if (!fresh) {
+      if (open) openPopup();
+      else offerPopup();
+      return;
+    }
+    // First read the waiting version's own message (at most READ_RELEASE_MS), so the popup shows it. Meanwhile the
+    // popup doesn't open by itself; afterwards only if the screen is still the same one (else at the next calm
+    // navigation, as always), so it never pops up late over something the user has moved on to.
+    incoming = null;
+    reading = true;
+    const hashThen = location.hash;
+    const read = readRelease(worker).then((r) => { if (waiting === worker) incoming = r; });
+    Promise.race([read, new Promise((resolve) => setTimeout(resolve, READ_RELEASE_MS))]).then(() => {
+      if (waiting !== worker) return;
+      reading = false;
+      if (open) openPopup();
+      else if (location.hash === hashThen) offerPopup();
+    });
   }
 
   /** "Update now". */
@@ -321,13 +356,7 @@
   /** CACHE_VERSION of the worker running this page, or '' if there is none. */
   function version() {
     const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
-    if (!sw) return Promise.resolve('');
-    return new Promise((resolve) => {
-      const ch = new MessageChannel();
-      ch.port1.onmessage = (e) => resolve(String(e.data || ''));
-      setTimeout(() => resolve(''), 2000);
-      sw.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
-    });
+    return sw ? askVersion(sw) : Promise.resolve('');
   }
 
   /** Show the popup and chip with no update (?update-preview), unless a real update is already showing. */
@@ -336,5 +365,6 @@
     else openPopup();
   }
 
-  window.appUpdate = { register, onNavigate, check, version, preview, whatsNew, RELEASE_KEY, get LINES() { return release().lines; } };
+  window.appUpdate = { register, onNavigate, check, version, preview, parseRelease, RELEASE_KEY,
+    get LINES() { return release().lines; }, get RELEASE() { return release(); } };
 })();

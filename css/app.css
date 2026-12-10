@@ -378,25 +378,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); out
   transition: opacity 0.2s, transform 0.2s;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
-/* What's new (js/update.js whatsNew): the release line once after an update, at the top; a tap closes it. */
-.whats-new {
-  position: fixed;
-  top: calc(env(safe-area-inset-top) + 12px);
-  left: 16px; right: 16px;
-  z-index: 30;
-  max-width: 480px;
-  margin: 0 auto;
-  padding: 14px 18px;
-  border-radius: var(--radius);
-  background: var(--brand); color: var(--brand-ink);
-  font-weight: 600; line-height: 1.35;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  box-shadow: 0 6px 20px rgba(16, 35, 63, 0.35);
-  cursor: pointer;
-  animation: update-fade-in 0.3s ease-out;
-}
-
 /* Type-ahead suggestions (New Receipt: products, customers) */
 .typeahead-host { position: relative; }
 .typeahead-list {
@@ -661,7 +642,7 @@ fieldset { min-width: 0; min-inline-size: 0; }               /* fieldsets defaul
 }
 @media (prefers-reduced-motion: reduce) {
   .update-pop[open], .update-pop[open]::backdrop, .update-pop[open] .update-pop-bird,
-  .update-pop-band::before, .update-pop-band::after, .update-chip-pill, .whats-new { animation: none; }
+  .update-pop-band::before, .update-pop-band::after, .update-chip-pill { animation: none; }
 }
 
 /* ---- Stats (#/stats) ---- */

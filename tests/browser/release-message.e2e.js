@@ -1,12 +1,15 @@
-// Browser test for the release message (RELEASE_ID + UPDATE_LINES at the top of app.js, shown by js/update.js):
-// the first update popup of a release shows the release line, later ones pick from the list; blocked localStorage
-// always shows the release line; the "\n" renders as a real line break; the what's-new toast shows once after an
-// update, never on a brand-new install. Fails on any console error.
+// Browser test for the release message (the release-json block at the top of app.js, shown by js/update.js): the
+// update popup is drawn by the version the phone runs, but its first headline is the WAITING version's lines[0], read
+// from that version's downloaded app.js; later shows pick from its list; an unreadable release falls back to this
+// version's own lines; blocked localStorage always shows the release line; the "\n" renders as a real line break.
+// There is no second "what's new" toast after an update. Fails on any console error.
 //
 // Run with: node --test --test-concurrency=1 "tests/browser/*.e2e.js"
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const harness = require('./harness.js');
 
 let page, evaluate, waitFor;
@@ -14,6 +17,12 @@ const KEY = 'resibobz.lastReleaseShown';
 const RELEASE_ID = 'statements-v1';
 const RELEASE_LINE = '📒 Sen yu customa dehn statement, easy!\nTap ya';
 const PREVIOUS_LINE = '🔎 Find any invoice quick, print di list!\nTap ya';   // the last release's line (list filters), now in the rotation
+// What a later deploy will carry: a different release block in its app.js.
+const NEXT_ID = 'next-release-e2e';
+const NEXT_LINE = '🎉 Di next version line fi di test!\nTap ya';
+const APP_SRC = fs.readFileSync(path.join(__dirname, '..', '..', 'js', 'app.js'), 'utf8');
+const BLOCK = /(\/\*\s*release-json\s*\*\/)([\s\S]*?)(\/\*\s*end-release-json\s*\*\/)/;
+const withRelease = (src, rel) => src.replace(BLOCK, (m, a, body, b) => a + ' ' + JSON.stringify(rel, null, 2) + ' ' + b);
 
 const CAPTURE = `(() => {
   window.__problems = [];
@@ -26,7 +35,6 @@ const CAPTURE = `(() => {
 })()`;
 const problems = () => evaluate('window.__problems || []');
 const stored = () => evaluate(`localStorage.getItem(${JSON.stringify(KEY)})`);
-const toastShown = () => evaluate(`!!document.querySelector('.whats-new')`);
 /** How many rendered lines the text of `selector` takes (distinct line boxes of its text). */
 const lineCount = (selector) => evaluate(`(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
@@ -38,7 +46,7 @@ const lineCount = (selector) => evaluate(`(() => {
 const restart = async () => {
   await evaluate('window.__old = true; location.reload(); true');
   await waitFor('!window.__old && typeof db === "object" && !!document.querySelector("#view > div")', 'app to restart', 10000);
-  await page.sleep(300);   // whatsNew runs after the first render
+  await page.sleep(300);
 };
 
 test.before(async () => {
@@ -55,62 +63,27 @@ test.after(async () => {
   if (page) await page.close();
 });
 
-test('the release constants: RELEASE_ID and seven lines, the first one the statements line, then the list-filters line', async () => {
-  assert.deepEqual(await evaluate('[appRelease.id, appRelease.lines.length, appRelease.lines[0]]'), [RELEASE_ID, 7, RELEASE_LINE]);
-  assert.equal(await evaluate('appRelease.lines[1]'), PREVIOUS_LINE, 'the list-filters line moves into the rotation');
-  assert.deepEqual(await evaluate('[...appUpdate.LINES]'), await evaluate('[...appRelease.lines]'));
+test('the release block: valid JSON in app.js, seven lines, the statements line first, then the list-filters line', async () => {
+  const rel = JSON.parse(BLOCK.exec(APP_SRC)[2]);
+  assert.deepEqual([rel.id, rel.lines.length, rel.lines[0], rel.lines[1]], [RELEASE_ID, 7, RELEASE_LINE, PREVIOUS_LINE]);
+  assert.deepEqual(await evaluate('[appRelease.id, [...appRelease.lines]]'), [rel.id, rel.lines]);
+  assert.deepEqual(await evaluate('[...appUpdate.LINES]'), rel.lines, 'no update waiting: the popup uses this version\'s lines');
+  // parseRelease reads exactly that block, and refuses a broken one.
+  assert.deepEqual(await evaluate(`appUpdate.parseRelease(${JSON.stringify(APP_SRC)})`), rel);
+  assert.equal(await evaluate(`appUpdate.parseRelease(${JSON.stringify(APP_SRC.replace('"id": "', 'id: "'))})`), null);
+  assert.equal(await evaluate(`appUpdate.parseRelease('no block here')`), null);
+  assert.equal(await evaluate(`appUpdate.parseRelease(${JSON.stringify(withRelease(APP_SRC, { id: 'x', lines: [] }))})`), null);
 });
 
-test('a brand-new install gets no what\'s-new toast; it only marks the release as seen', async () => {
-  assert.equal(await evaluate(`db.count('receipts')`), 0);
-  assert.equal(await toastShown(), false);
-  assert.equal(await stored(), RELEASE_ID);
-  // Its first receipt and a reload still bring no toast.
+test('no "what\'s new" toast after starting, and starting never marks a release as seen', async () => {
   await evaluate(`db.getSettings().then((s) => db.saveNewDocument('receipt', receipt.buildReceipt({ customer: {}, paymentMethod: 'cash',
     lines: [{ description: 'Test Product A', qtyMilli: 1000, unitCents: 500, zeroRated: true }] }, s))).then(() => true)`);
-  await restart();
-  assert.equal(await toastShown(), false);
-});
-
-test('after an update (saved receipts, release not seen): the release line once, at the top, on two lines', async () => {
   await evaluate(`localStorage.removeItem(${JSON.stringify(KEY)}); true`);
   await restart();
-  await waitFor(`!!document.querySelector('.whats-new')`, 'what\'s new toast');
-  const t = await evaluate(`(() => {
-    const el = document.querySelector('.whats-new'), r = el.getBoundingClientRect(), header = document.querySelector('.app-header').getBoundingClientRect();
-    return { text: el.textContent, ws: getComputedStyle(el).whiteSpace, left: r.left, right: r.right, top: r.top,
-      clipped: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight, role: el.getAttribute('role'), nearTop: r.top < header.bottom };
-  })()`);
-  assert.equal(t.text, RELEASE_LINE, 'set as plain text');
-  assert.equal(t.ws, 'pre-line');
-  // The \n is a real break: the whole line takes as many lines as its two halves set on their own (the first half of
-  // the release line is long enough to wrap once at 320px, so that is 3 lines here, never 2 run together).
-  const halves = await evaluate(`(() => {
-    const t = document.querySelector('.whats-new'), was = t.textContent;
-    const count = (text) => { t.textContent = text; const r = document.createRange(); r.selectNodeContents(t);
-      return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
-    const [a, b] = was.split('\\n');
-    const out = { a: count(a), b: count(b) };
-    t.textContent = was;
-    return out;
-  })()`);
-  assert.equal(await lineCount('.whats-new'), halves.a + halves.b, 'the \\n is a real line break: ' + JSON.stringify(halves));
-  assert.ok(halves.a + halves.b >= 2);
-  assert.ok(t.left >= 0 && t.right <= 320.5 && !t.clipped, `fits at 320px: ${JSON.stringify(t)}`);
-  assert.ok(t.nearTop, 'at the top of the screen');
-  assert.equal(t.role, 'status');
-  assert.equal(await stored(), RELEASE_ID);
-  await evaluate(`document.querySelector('.whats-new').click(); true`);
-  assert.equal(await toastShown(), false, 'a tap closes it');
-  await restart();
-  assert.equal(await toastShown(), false, 'only once');
-
-  // It also closes by itself after about 6 seconds.
-  await evaluate(`localStorage.removeItem(${JSON.stringify(KEY)}); true`);
-  await restart();
-  await waitFor(`!!document.querySelector('.whats-new')`, 'what\'s new toast again');
-  await waitFor(`!document.querySelector('.whats-new')`, 'the toast to close by itself', 8000);
-  assert.deepEqual(await problems(), []);
+  await page.sleep(500);
+  assert.equal(await evaluate(`!!document.querySelector('.whats-new')`), false);
+  assert.equal(await stored(), null);
+  assert.equal(await evaluate(`typeof appUpdate.whatsNew`), 'undefined');
 });
 
 const CHIP = `(() => { const c = document.querySelector('.app-header .update-chip'); return !!c && !c.hidden; })()`;
@@ -121,16 +94,18 @@ async function openFromChip() {
 }
 const later = () => evaluate(`[...document.querySelectorAll('dialog.update-pop[open] button')].find((b) => b.textContent.trim() === 'Later').click(); true`);
 
-test('update popup: the first show of the release uses the release line on two lines; later shows pick from the list', async () => {
+test('update popup: the first show carries the NEW version\'s line, on two lines; later shows pick from its list', async () => {
   await evaluate(`localStorage.setItem(${JSON.stringify(KEY)}, 'an-older-release'); true`);
-  // The what's-new toast reads the same key; it is not under test here, so remove it if it shows.
+  const nextLines = [NEXT_LINE, ...JSON.parse(BLOCK.exec(APP_SRC)[2]).lines.slice(1)];
+  page.server.rewrite = { '/js/app.js': (src) => withRelease(src, { id: NEXT_ID, lines: nextLines }) };
   page.server.swVersion = 'release-e2e-1';
-  await evaluate(`window.__noToast = setInterval(() => { const t = document.querySelector('.whats-new'); if (t) t.remove(); }, 20); true`);
   await evaluate(`navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => true)`);
   await waitFor(CHIP, 'update chip', 15000);
-  if (!(await evaluate(`!!document.querySelector('dialog.update-pop[open]')`))) await openFromChip();
-  assert.equal(await headline(), RELEASE_LINE, 'first show: the release line');
-  assert.equal(await stored(), RELEASE_ID);
+  await waitFor(`!!document.querySelector('dialog.update-pop[open]')`, 'the popup opens by itself (calm moment)', 8000);
+  assert.equal(await headline(), NEXT_LINE, 'first show: the waiting version\'s release line, not this version\'s');
+  assert.equal(await stored(), NEXT_ID);
+  assert.equal(await evaluate('appRelease.id'), RELEASE_ID, 'the page still runs this version');
+  assert.deepEqual(await evaluate('[...appUpdate.LINES]'), nextLines);
   const pop = await evaluate(`(() => {
     const d = document.querySelector('dialog.update-pop[open]'), t = d.querySelector('h2'), r = d.getBoundingClientRect();
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, ws: getComputedStyle(t).whiteSpace,
@@ -138,9 +113,7 @@ test('update popup: the first show of the release uses the release line on two l
   })()`);
   assert.equal(pop.ws, 'pre-line');
   assert.ok(pop.left >= 0 && pop.right <= 320.5 && pop.top >= 0 && pop.bottom <= 800.5 && !pop.clipped, `popup fits at 320px: ${JSON.stringify(pop)}`);
-  // The \n is a hard break: the whole line takes exactly as many lines as its two halves set on their own (without
-  // the break, "Tap ya" would run on after the first). From 360px "Tap ya" is one line and the first half at most two;
-  // at 320px each half may wrap once.
+  // The \n is a hard break: the whole line takes exactly as many lines as its two halves set on their own.
   for (const width of [320, 360, 390]) {
     await page.setWidth(width);
     const m = await evaluate(`(() => {
@@ -155,22 +128,48 @@ test('update popup: the first show of the release uses the release line on two l
     })()`);
     assert.equal(m.whole, m.a + m.b, `the line break renders at ${width}px: ${JSON.stringify(m)}`);
     assert.ok(!m.clipped, `nothing cut off at ${width}px`);
-    if (width >= 360) assert.ok(m.b === 1 && m.a <= 2, `"Tap ya" on one line, the first half at most two, at ${width}px: ${JSON.stringify(m)}`);  }
+  }
   await page.setWidth(320);
   assert.ok(await lineCount('dialog.update-pop[open] h2') >= 2);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('dialog.update-pop[open] button')].map((b) => b.textContent.trim())`), ['Update now', 'Later']);
 
-  const lines = await evaluate('[...appRelease.lines]');
-  let last = RELEASE_LINE;
+  let last = NEXT_LINE;
   for (let i = 0; i < 8; i++) {
     await later();
     await openFromChip();
     const line = await headline();
-    assert.ok(lines.includes(line), `"${line}" is from the list`);
+    assert.ok(nextLines.includes(line), `"${line}" is from the new version's list`);
     assert.notEqual(line, last, 'never the same line twice in a row');
     last = line;
   }
   await later();
+  assert.deepEqual(await problems(), []);
+});
+
+test('the real app.js release block is what the popup shows for this release', async () => {
+  // Another deploy with this repo's own app.js: its line 0 is the statements line.
+  await evaluate(`localStorage.setItem(${JSON.stringify(KEY)}, 'an-older-release'); true`);
+  page.server.rewrite = null;
+  page.server.swVersion = 'release-e2e-2';
+  await evaluate(`navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => true)`);
+  await waitFor(`appUpdate.RELEASE.id === ${JSON.stringify(RELEASE_ID)}`, 'the new waiting version read', 15000);
+  await openFromChip();
+  assert.equal(await headline(), RELEASE_LINE);
+  assert.equal(await stored(), RELEASE_ID);
+  await later();
+});
+
+test('a waiting version whose message can\'t be read: the popup falls back to this version\'s own lines', async () => {
+  await evaluate(`localStorage.setItem(${JSON.stringify(KEY)}, 'an-older-release'); true`);
+  page.server.rewrite = { '/js/app.js': (src) => src.replace(BLOCK, '/* no release here */ { "id": "x", "lines": ["x"] }') };
+  page.server.swVersion = 'release-e2e-3';
+  await evaluate(`window.__seen = appUpdate.RELEASE; navigator.serviceWorker.getRegistration().then((r) => r.update()).then(() => true)`);
+  await waitFor(`appUpdate.RELEASE === appRelease`, 'fell back to this version\'s release', 15000);
+  await openFromChip();
+  assert.equal(await headline(), RELEASE_LINE, 'this version\'s release line');
+  await later();
+  page.server.rewrite = null;
+  assert.deepEqual(await problems(), []);
 });
 
 test('blocked localStorage: the popup always shows the release line, and nothing breaks', async () => {
@@ -182,7 +181,7 @@ test('blocked localStorage: the popup always shows the release line, and nothing
       await later();
     }
   } finally {
-    await evaluate(`Storage.prototype.getItem = window.__getItem; clearInterval(window.__noToast); true`);
+    await evaluate(`Storage.prototype.getItem = window.__getItem; true`);
   }
   assert.deepEqual(await problems(), []);
 });
