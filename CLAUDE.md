@@ -218,6 +218,12 @@ so the update FROM v59 or older still applies on close. SKIP_WAITING ("Update no
 for updates offers it, Settings shows the held version; Update now posts `RELEASE_HOLD` (held cache deleted, every
 tab gets `HOLD_RELEASED` and reloads). A newer deploy while held waits as usual; Update now on it activates with
 `accepted` and drops both older caches. Test: `tests/browser/hold.e2e.js` (cache names must start `toucanbill-`).
+**From v63 the hold never depends on `activate` finishing:** on the iPhone home-screen app, closing the app killed the
+worker and the activate step was cut short or skipped, so v61 → v62 came back on v62 with nothing held. `decideHold`
+(sw.js) runs at whichever comes first, activate or the first fetch/message, and stores the answer: `held` = hold,
+`accepted` = never hold (also written on Update now, RELEASE_HOLD, a first install and an update from v59 or older).
+hold.e2e.js has an "activate never runs" test. Each version's cache also keeps a short log (`__toucanbill/log`: installed,
+activate, decided, Update now), sent with GET_STATE and shown under Settings > App > **Update details** (hidden when empty).
 Other tabs that see the new worker take control reload straight away if nothing
 is unsaved, otherwise at the next navigation once the draft is empty. The first install shows no prompt.
 Installs up to `resibobz-v18` had no prompt, so `sw.js` skips waiting once when it finds one of those caches.

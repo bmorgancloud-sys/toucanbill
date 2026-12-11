@@ -150,8 +150,10 @@
     const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
     if (!sw) return null;
     const s = await ask(sw, { type: 'GET_STATE' }, 1500);
-    if (s && typeof s === 'object') return { version: String(s.version || ''), held: s.held || null };
-    return { version: await askVersion(sw), held: null };   // a worker from before v60
+    if (s && typeof s === 'object') {
+      return { version: String(s.version || ''), held: s.held || null, log: Array.isArray(s.log) ? s.log : [] };
+    }
+    return { version: await askVersion(sw), held: null, log: [] };   // a worker from before v60
   }
 
   /**
@@ -416,13 +418,18 @@
     return controllerState().then((s) => (s ? s.held || s.version : ''));
   }
 
+  /** The service worker's update log (from v63: install, activate, hold decisions, Update now), newest last. */
+  function log() {
+    return controllerState().then((s) => (s ? s.log : []));
+  }
+
   /** Show the popup and chip with no update (?update-preview), unless a real update is already showing. */
   function preview() {
     if (!waiting) showPrompt(null, { open: true });
     else openPopup();
   }
 
-  window.appUpdate = { register, onNavigate, check, version, preview, parseRelease, RELEASE_KEY,
+  window.appUpdate = { register, onNavigate, check, version, log, preview, parseRelease, RELEASE_KEY,
     get LINES() { return release().lines; }, get RELEASE() { return release(); },
     // When the last automatic check ran (tests set it back to 0 to allow the next one within the hour).
     get lastCheckAt() { return lastCheckAt; }, set lastCheckAt(v) { lastCheckAt = Number(v) || 0; } };

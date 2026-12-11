@@ -27,8 +27,10 @@ const CAPTURE = `(() => {
 
 let page, evaluate, waitFor;
 const build = () => evaluate('window.__build || "old"');
-const state = () => evaluate(`new Promise((resolve) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => resolve(e.data);
+const rawState = () => evaluate(`new Promise((resolve) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => resolve(e.data);
   navigator.serviceWorker.controller.postMessage({ type: 'GET_STATE' }, [ch.port2]); })`);
+const state = () => rawState().then((s) => ({ version: s.version, held: s.held }));
+const swLog = () => rawState().then((s) => s.log.join('\n'));
 const cacheNames = () => evaluate('caches.keys()');
 const popupOpen = () => evaluate(`!!document.querySelector('dialog.update-pop[open]')`);
 const chipShown = () => evaluate(`(() => { const c = document.querySelector('.update-chip'); return !!c && !c.hidden; })()`);
@@ -133,6 +135,54 @@ test('held, then a newer deploy: Update now goes straight to the newest version'
   assert.equal(await build(), 'toucanbill-hold-e2e-3');
   assert.deepEqual(await state(), { version: 'toucanbill-hold-e2e-3', held: null });
   assert.deepEqual(await cacheNames(), ['toucanbill-hold-e2e-3']);
+  page.server.rewrite = null;
+  assert.deepEqual(await evaluate('window.__problems || []'), []);
+});
+
+// iPhone home-screen app (v62 test): closing the app killed the worker too, and the activate step was cut short or
+// skipped, so the phone came back on the new version with nothing held. Here the new version's activate never runs.
+test('iPhone: the activate step never runs; Later still holds, Update now releases it for good', async () => {
+  const name = 'toucanbill-hold-e2e-4';
+  deploy(name);
+  page.server.rewrite['/sw.js'] = (src) => src
+    .replace(/const CACHE_VERSION = '[^']*'/, `const CACHE_VERSION = '${name}'`)
+    .replace(`self.addEventListener('activate'`, `self.addEventListener('activate-never-runs'`);
+  await offerAndLater();
+  await closeAndReopen();
+  assert.equal(await build(), 'toucanbill-hold-e2e-3', 'still the old code');
+  assert.deepEqual(await state(), { version: name, held: 'toucanbill-hold-e2e-3' }, 'decided at the first fetch');
+  await waitFor(`!!document.querySelector('dialog.update-pop[open]')`, 'the popup is offered again by itself', 10000);
+  assert.ok(await chipShown());
+  const log = await swLog();
+  assert.match(log, /installed/);
+  assert.match(log, /decided: hold toucanbill-hold-e2e-3/);
+  assert.doesNotMatch(log, /: activate$/m, 'activate really never ran');
+  // Closed again: still held (the decision is stored, not worked out again).
+  await tap('Later');
+  await closeAndReopen();
+  assert.equal(await build(), 'toucanbill-hold-e2e-3');
+
+  await waitFor(`!!document.querySelector('dialog.update-pop[open]')`, 'popup', 10000);
+  await evaluate('window.__old = true; true');
+  await tap('Update now');
+  await waitFor(`!window.__old && typeof db === 'object' && !!document.querySelector('#view > div')`, 'reload into the new version', 15000);
+  assert.equal(await build(), name);
+  assert.deepEqual(await state(), { version: name, held: null });
+  assert.deepEqual(await cacheNames(), [name], 'the old version is gone');
+  // Closed and reopened after Update now: stays on the new version, nothing offered.
+  await closeAndReopen();
+  assert.equal(await build(), name);
+  await page.sleep(1000);
+  assert.equal(await chipShown(), false);
+  assert.equal(await evaluate('appUpdate.check()'), 'current');
+  assert.match(await swLog(), /Update now \(released toucanbill-hold-e2e-3\)/);
+  assert.equal(await evaluate(`db.getAll('receipts').then((r) => r.length)`), 1, 'the data is all there');
+
+  // Settings > App > Update details shows the log.
+  await evaluate(`location.hash = '#/settings'; true`);
+  await waitFor(`(() => { const d = document.querySelector('details.update-log'); return !!d && !d.hidden
+    && d.querySelector('summary').textContent === 'Update details' && /decided: hold/.test(d.querySelector('pre').textContent); })()`,
+  'Update details in Settings', 10000);
   page.server.rewrite = null;
   assert.deepEqual(await evaluate('window.__problems || []'), []);
 });
