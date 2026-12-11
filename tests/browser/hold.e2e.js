@@ -83,6 +83,12 @@ test('Later, then the app is closed: reopening still runs the old version and of
   assert.ok(await chipShown());
   assert.equal(await evaluate(`db.getAll('receipts').then((r) => r.length)`), 1, 'the data is all there');
   await tap('Later');
+  // Back to the foreground (iOS resumes without reloading): the held update pops up again.
+  await waitFor(`!document.querySelector('dialog.update-pop[open]')`, 'popup closed');
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange')), true`);
+  await waitFor(`!!document.querySelector('dialog.update-pop[open]')`, 'the held update pops up again on return', 10000);
+  assert.equal(await build(), 'old', 'still the old code');
+  await tap('Later');
   // Reload and close again: still held.
   await closeAndReopen('#/new');
   assert.equal(await build(), 'old');

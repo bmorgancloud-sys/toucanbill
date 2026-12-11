@@ -24,8 +24,11 @@
  * navigation once the New Receipt draft is empty (onNavigate, called by the router).
  * The very first install (no previous controller) shows nothing and doesn't reload.
  *
- * Checks: on load, whenever the app comes back to the foreground (iOS resumes installed apps
- * without reloading), every 30 minutes while visible, and from Settings > "Check for updates".
+ * Checks: on load, when the app comes back to the foreground (iOS resumes installed apps without reloading) or
+ * while it stays open, at most once an hour (CHECK_EVERY_MS), and from Settings > "Check for updates" (any time).
+ *
+ * Back to the foreground: an update still waiting (or held) after "Later" pops up again by itself, at a calm moment,
+ * like a fresh open of the app. "Later" means later for this visit, not for good.
  *
  * The update's own message: the popup is drawn by the version the phone is running, but its headline comes from the
  * version waiting to install. readRelease() asks the waiting worker for its CACHE_VERSION, reads that version's
@@ -40,7 +43,8 @@
   'use strict';
 
   const { h } = ui;
-  const CHECK_EVERY_MS = 30 * 60 * 1000;
+  const CHECK_EVERY_MS = 60 * 60 * 1000;   // automatic checks at most once an hour
+  let lastCheckAt = 0;                      // Date.now() of the last automatic check
   // sessionStorage: when "Update now" was tapped, so the reloaded (new) page can say the update is done.
   const UPDATED_KEY = 'resibobz.justUpdated';
   const UPDATED_WITHIN_MS = 2 * 60 * 1000;
@@ -222,6 +226,16 @@
   }
 
   /**
+   * The app came back to the foreground: an update the user put off with "Later" (still waiting, or held) pops up
+   * again, at a calm moment, as on a fresh open. Not a preview, and not once another tab has taken the update.
+   */
+  function reofferOnReturn() {
+    if (!waiting || isPreview || updateReady || reloading || (pop && pop.open)) return;
+    offered = false;
+    offerPopup();
+  }
+
+  /**
    * Show an update: the chip, and the popup when it's a calm moment (or straight away with `open`).
    * `worker` is the installed worker waiting to take over (null in a preview).
    */
@@ -343,13 +357,19 @@
         watch(reg.installing);
         reg.addEventListener('updatefound', () => watch(reg.installing));
         // An installed app can stay open for days, and iOS resumes it without reloading the page:
-        // check when it comes back to the foreground, and every 30 minutes while it is open.
+        // check on open, when it comes back to the foreground and while it stays open, at most once an hour.
+        const autoCheck = () => {
+          if (document.visibilityState !== 'visible' || Date.now() - lastCheckAt < CHECK_EVERY_MS) return;
+          lastCheckAt = Date.now();
+          reg.update().catch(() => {});
+        };
+        autoCheck();
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+          if (document.visibilityState !== 'visible') return;
+          reofferOnReturn();
+          autoCheck();
         });
-        setInterval(() => {
-          if (document.visibilityState === 'visible') reg.update().catch(() => {});
-        }, CHECK_EVERY_MS);
+        setInterval(autoCheck, 5 * 60 * 1000);   // autoCheck itself keeps it to once an hour
       })
       .catch((err) => console.error('SW registration failed', err));
   }
@@ -403,5 +423,7 @@
   }
 
   window.appUpdate = { register, onNavigate, check, version, preview, parseRelease, RELEASE_KEY,
-    get LINES() { return release().lines; }, get RELEASE() { return release(); } };
+    get LINES() { return release().lines; }, get RELEASE() { return release(); },
+    // When the last automatic check ran (tests set it back to 0 to allow the next one within the hour).
+    get lastCheckAt() { return lastCheckAt; }, set lastCheckAt(v) { lastCheckAt = Number(v) || 0; } };
 })();

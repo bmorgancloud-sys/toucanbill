@@ -150,6 +150,35 @@ test('a waiting update is still offered after the page is reopened', async () =>
   assert.equal(await chipShown(), true);
 });
 
+/** The app comes back to the foreground (iOS resumes an installed app without reloading it). */
+const backToForeground = () => evaluate(`document.dispatchEvent(new Event('visibilitychange')), true`);
+
+test('"Later", then back to the foreground: it pops up again, never over typing, else at the next calm screen', async () => {
+  await mark();
+  assert.ok(await popupButton('Later'));
+  assert.equal(await popupOpen(), false, 'Later hides it');
+  await backToForeground();
+  await waitPopup('popup again after coming back');
+  assert.equal(await chipShown(), true);
+  assert.ok(await popupButton('Later'));
+
+  // Coming back with a receipt being typed: only the chip; it pops up at the next calm screen instead.
+  await evaluate(`location.hash = '#/new'; true`);
+  await page.waitFor(`!!document.querySelector('.field label')`, 'New Receipt');
+  await setField('Name', 'Walk-in Cal');
+  await backToForeground();
+  await page.sleep(500);
+  assert.equal(await popupOpen(), false, 'not over a receipt being typed');
+  assert.equal(await chipShown(), true, 'the chip stays');
+  await setField('Name', '');
+  await evaluate(`location.hash = '#/history'; true`);
+  await waitPopup('popup at the next calm screen');
+  assert.ok(await popupButton('Later'));
+  await hashIs('#/history');
+  assert.equal(await reloaded(), false, 'Later never applies the update: still the same page');
+  assert.equal(await evaluate(`navigator.serviceWorker.getRegistration().then((r) => !!r.waiting)`), true, 'still waiting');
+});
+
 test('Update now with nothing unsaved activates the update, reloads on the same route and says it worked', async () => {
   await hashIs('#/history');
   await mark();
@@ -261,9 +290,32 @@ test('coming back to the foreground checks for a new deploy (iOS resumes without
   await evaluate(`location.hash = '#/history'; true`);
   await hashIs('#/history');
   page.server.swVersion = 'resibobz-e2e-' + (++version);
-  await evaluate(`document.dispatchEvent(new Event('visibilitychange')), true`);
+  await evaluate('appUpdate.lastCheckAt = 0, true');   // the last automatic check was over an hour ago
+  await backToForeground();
   await waitPopup('popup after resume');
   assert.equal(await chipShown(), true);
+});
+
+test('automatic checks (open, foreground, while open) run at most once an hour', async () => {
+  await evaluate(`(() => {
+    window.__checks = 0;
+    const real = ServiceWorkerRegistration.prototype.update;
+    window.__realUpdate = real;
+    ServiceWorkerRegistration.prototype.update = function () { window.__checks++; return real.call(this); };
+    return true;
+  })()`);
+  try {
+    await evaluate('appUpdate.lastCheckAt = Date.now() - 10 * 60 * 1000, true');   // checked 10 minutes ago
+    await backToForeground();
+    await backToForeground();
+    assert.equal(await evaluate('window.__checks'), 0, 'no check within the hour');
+    await evaluate('appUpdate.lastCheckAt = Date.now() - 61 * 60 * 1000, true');
+    await backToForeground();
+    await backToForeground();
+    assert.equal(await evaluate('window.__checks'), 1, 'one check after an hour, then none again');
+  } finally {
+    await evaluate('ServiceWorkerRegistration.prototype.update = window.__realUpdate, true');
+  }
 });
 
 test('with "reduce motion" on, the popup and chip do not animate', async () => {

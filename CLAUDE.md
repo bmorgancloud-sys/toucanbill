@@ -175,7 +175,8 @@ installs. The new worker then **waits** (no `skipWaiting` on install) and `js/up
   **Update now** / **Later**. It opens by itself once per page load and only at a calm moment (`calm()`): never
   over unsaved typing, another dialog, or a just-saved document (`#/…/saved`, about to be shared); otherwise at
   the next calm navigation (`appUpdate.onNavigate()`, called by the router). Once it has opened (any way), Later
-  means later for that page load. Settings > "Check for updates" opens it straight away.
+  means later for that visit: when the app comes back to the foreground (`visibilitychange`, from v61,
+  `reofferOnReturn`) a still-waiting or held update pops up again by the same calm rules. Settings > "Check for updates" opens it straight away.
 - **Release message** (from v46; read from the new version from v59): the release block sits at the top of
   `js/app.js` as JSON between `/* release-json */` and `/* end-release-json */` (`{ "id", "lines" }`, double quotes,
   `window.appRelease`). **Each release: change "id" and lines[0] only, and keep it valid JSON.** The popup is drawn by
@@ -221,7 +222,8 @@ Other tabs that see the new worker take control reload straight away if nothing
 is unsaved, otherwise at the next navigation once the draft is empty. The first install shows no prompt.
 Installs up to `resibobz-v18` had no prompt, so `sw.js` skips waiting once when it finds one of those caches.
 iOS resumes an installed app without reloading it, so `update.js` also calls `registration.update()` on
-`visibilitychange` → visible and every 30 minutes while visible. Settings > App shows "App version" (the
+`visibilitychange` → visible and while open, all automatic checks at most once an hour (`CHECK_EVERY_MS`,
+`appUpdate.lastCheckAt`; from v61, before that every return and every 30 minutes). Settings > App shows "App version" (the
 controlling worker's `CACHE_VERSION`, asked via a `GET_VERSION` message) and "Check for updates"
 (`appUpdate.check()`: opens the popup if a worker is waiting, else toasts "You're up to date").
 `tests/browser/update.e2e.js` covers all of this; `layout.e2e.js` checks the popup and chip at every width.
