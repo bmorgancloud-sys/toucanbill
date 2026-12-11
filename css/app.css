@@ -186,6 +186,9 @@ body {
 #app .field-hint { margin: 0 0 12px; overflow-wrap: anywhere; }
 .app-version { font-weight: 600; color: var(--text); }
 .app-brand { margin: 0 0 8px; }
+.update-log { margin-top: 8px; font-size: 0.875rem; color: var(--muted); }
+.update-log summary { padding: 14px 0; cursor: pointer; }
+.update-log pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; max-width: 100%; }
 .field-error { margin: 4px 0 0; font-size: 0.8125rem; color: var(--danger); font-weight: 600; }
 
 input[type="text"], input[type="tel"], input[type="email"], input[type="search"],

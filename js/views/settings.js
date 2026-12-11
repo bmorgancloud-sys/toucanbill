@@ -134,11 +134,20 @@
       }
     }
     const btn = h('button', { type: 'button', class: 'btn btn-secondary btn-block', onclick: onCheck }, 'Check for updates');
+    // What the service worker did with updates (installed, held, Update now...), to find out why an update applied.
+    const details = h('details', { class: 'update-log' }, h('summary', null, 'Update details'));
+    details.hidden = true;
+    appUpdate.log().then((lines) => {
+      if (!lines.length) return;
+      details.append(h('pre', null, lines.join('\n')));
+      details.hidden = false;
+    });
     return h('section', { class: 'card', id: 'app' },
       h('h2', null, 'App'),
       h('p', { class: 'app-brand' }, h('strong', null, 'Toucan Bill'), h('br'), 'Our national bird. Its bill is your receipt.'),
       h('p', { class: 'field-hint' }, 'App version: ', ver),
-      btn);
+      btn,
+      details);
   }
 
   /**

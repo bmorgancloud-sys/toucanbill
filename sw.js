@@ -2,7 +2,7 @@
  * Service worker: cache-first offline shell.
  * When you add or rename a file the app loads, add it to ASSETS and bump CACHE_VERSION.
  */
-const CACHE_VERSION = 'toucanbill-v60';
+const CACHE_VERSION = 'toucanbill-v63';
 
 // Use './' for the shell, never 'index.html': some static servers redirect
 // /index.html, and a cached redirect breaks offline navigation.
@@ -76,18 +76,61 @@ const LEGACY_CACHE = /^resibobz-v([1-9]|1[0-8])$/;
 //  - While held, fetches are answered from the held cache only, GET_STATE says { version, held }, and the page shows
 //    the popup and chip (js/update.js). "Update now" then posts RELEASE_HOLD: the held cache is deleted, HELD removed,
 //    every tab is told (HOLD_RELEASED) and reloads into this version.
+//  - The decision does NOT depend on the activate event finishing (from v63). On an iPhone home-screen app, closing
+//    the app kills the worker too, and the activate step was cut short or skipped: the phone came back on the new
+//    version with nothing held (v62 test). So whichever comes first, activate or the first fetch/message, decides
+//    (decideHold), and the answer is stored: HELD = hold, ACCEPTED = never hold. Without either stored, the rule is the
+//    same as in activate: not accepted + the running version's cache still there and hold-aware = hold it.
+//  - A short log (LOG, last 30 lines, in this cache) records each step, shown under Settings > App > Update details.
 const MARK = (name) => new URL('__toucanbill/' + name, self.registration.scope).href;
 const HOLD_AWARE = MARK('hold-aware');
 const ACCEPTED = MARK('accepted');
 const HELD = MARK('held');
+const LOG = MARK('log');
 const isAppCache = (k) => /^toucanbill-/.test(k);
-let heldName;   // undefined = not read yet; null = not holding; else the held cache's name
+let holdDecision = null;   // promise of the held cache's name, or null (not holding), once asked in this worker's life
 
+let logChain = Promise.resolve();
+/** Add a line to this version's update log (never throws, never blocks anything important). */
+function log(msg) {
+  logChain = logChain.then(async () => {
+    const c = await caches.open(CACHE_VERSION);
+    const r = await c.match(LOG);
+    const lines = r ? await r.json() : [];
+    lines.push(new Date().toISOString().slice(0, 19).replace('T', ' ') + ' ' + CACHE_VERSION + ': ' + msg);
+    await c.put(LOG, new Response(JSON.stringify(lines.slice(-30)), { headers: { 'Content-Type': 'application/json' } }));
+  }).catch(() => {});
+  return logChain;
+}
+function readLog() {
+  return logChain.then(() => caches.open(CACHE_VERSION)).then((c) => c.match(LOG))
+    .then((r) => (r ? r.json() : [])).catch(() => []);
+}
+
+/** The held cache's name, or null: decided once (stored), whether activate ran or not. */
 function readHeld() {
-  if (heldName !== undefined) return Promise.resolve(heldName);
-  return caches.open(CACHE_VERSION).then((c) => c.match(HELD)).then((r) => (r ? r.text() : null))
-    .then((name) => caches.has(name || '').then((ok) => (heldName = ok ? name : null)))
-    .catch(() => (heldName = null));
+  if (!holdDecision) holdDecision = decideHold().catch(() => null);
+  return holdDecision;
+}
+async function decideHold() {
+  const mine = await caches.open(CACHE_VERSION);
+  const r = await mine.match(HELD);
+  if (r) {
+    const name = await r.text();
+    if (await caches.has(name)) return name;
+    // The held version's files are gone (cleared by the browser): run this version for good.
+    await mine.delete(HELD);
+    await mine.put(ACCEPTED, new Response('1'));
+    log('held cache ' + name + ' is gone: running this version');
+    return null;
+  }
+  if (await mine.match(ACCEPTED)) return null;
+  const keys = await caches.keys();
+  const hold = await runningHoldable(keys);
+  if (hold) await mine.put(HELD, new Response(hold));
+  else await mine.put(ACCEPTED, new Response('1'));   // nothing to hold (first install, or from v59 or older)
+  log('decided: ' + (hold ? 'hold ' + hold : 'no hold') + ' (caches: ' + keys.join(', ') + ')');
+  return hold;
 }
 
 /** The cache of the version the phone runs now (another app cache), if it can hold: { name } or null. */
@@ -116,7 +159,9 @@ self.addEventListener('install', (event) => {
       // cache: 'reload' bypasses the HTTP cache so a new version never caches stale files.
       .then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' })))
         .then(() => cache.put(HOLD_AWARE, new Response('1')))
-        .then(() => cache.delete(ACCEPTED)))
+        .then(() => cache.delete(ACCEPTED))
+        .then(() => cache.delete(HELD)))
+      .then(() => log('installed'))
       .then(() => caches.keys())
       .then((keys) => { if (keys.some((k) => LEGACY_CACHE.test(k))) return self.skipWaiting(); })
   );
@@ -128,20 +173,23 @@ self.addEventListener('message', (event) => {
   if (type === 'SKIP_WAITING') {
     // "Update now": mark it accepted first, so activating doesn't hold the old version.
     event.waitUntil(caches.open(CACHE_VERSION).then((c) => c.put(ACCEPTED, new Response('1')))
-      .catch(() => {}).then(() => self.skipWaiting()));
+      .catch(() => {}).then(() => log('Update now (accepted)')).then(() => self.skipWaiting()));
   }
   // This worker's own version (the update popup reads that version's message).
   if (type === 'GET_VERSION') reply(CACHE_VERSION);
   // What the page really runs: { version: this worker, held: the held version's cache or null }.
-  if (type === 'GET_STATE') event.waitUntil(readHeld().then((held) => reply({ version: CACHE_VERSION, held })));
+  if (type === 'GET_STATE') {
+    event.waitUntil(readHeld().then((held) => readLog().then((lines) => reply({ version: CACHE_VERSION, held, log: lines }))));
+  }
   // "Update now" while held: drop the held version; every tab reloads into this one.
   if (type === 'RELEASE_HOLD') {
     event.waitUntil(readHeld().then((held) => {
-      heldName = null;
-      return Promise.all([
-        held ? caches.delete(held) : null,
-        caches.open(CACHE_VERSION).then((c) => c.delete(HELD)),
-      ]);
+      holdDecision = Promise.resolve(null);
+      return caches.open(CACHE_VERSION)
+        // ACCEPTED first: from now on this version runs for good, even if a step below is cut short.
+        .then((c) => c.put(ACCEPTED, new Response('1')).then(() => c.delete(HELD)))
+        .then(() => (held ? caches.delete(held) : null))
+        .then(() => log('Update now (released ' + held + ')'));
     }).catch(() => {}).then(() => self.clients.matchAll({ type: 'window' }))
       .then((tabs) => { tabs.forEach((t) => t.postMessage({ type: 'HOLD_RELEASED' })); reply('released'); }));
   }
@@ -149,13 +197,9 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    log('activate');
+    const hold = await readHeld();   // decided here, or already by an early fetch (see decideHold)
     const keys = await caches.keys();
-    const mine = await caches.open(CACHE_VERSION);
-    const accepted = !!(await mine.match(ACCEPTED));
-    const hold = accepted ? null : await runningHoldable(keys);
-    if (hold) await mine.put(HELD, new Response(hold));
-    else await mine.delete(HELD);
-    heldName = hold;
     await Promise.all(keys.filter((k) => k !== CACHE_VERSION && k !== hold).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
